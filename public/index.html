@@ -419,7 +419,14 @@ body{font-family:'Nunito',sans-serif;background:var(--bg);color:var(--text);min-
     <div class="page" id="page-planning">
       <div class="flex-between mb-16">
         <div></div>
-        <button class="btn btn-primary" onclick="openModal('modal-session')">+ Nouvelle session</button>
+        <div class="flex-gap">
+          <button class="btn btn-outline" onclick="syncCalendars()">🔄 Synchroniser les calendriers</button>
+          <button class="btn btn-primary" onclick="openModal('modal-session')">+ Nouvelle session</button>
+        </div>
+      </div>
+      <div class="card mb-16" id="calendar-pending-card" style="display:none">
+        <div class="card-title">📥 Événements à valider</div>
+        <div id="calendar-pending-list"></div>
       </div>
       <div class="card">
         <div class="card-title">📅 Toutes les sessions</div>
@@ -436,6 +443,18 @@ body{font-family:'Nunito',sans-serif;background:var(--bg);color:var(--text);min-
         </div>
         <button class="btn btn-primary" onclick="openModal('modal-invoice')">+ Nouvelle facture</button>
       </div>
+
+      <div class="card mb-16">
+        <div class="card-title">📅 Facturation mensuelle</div>
+        <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px">Proposez la facture du mois à partir des sessions réalisées, puis confirmez pour générer les factures — en 2 clics.</p>
+        <div class="flex-gap mb-12" style="align-items:flex-end">
+          <div class="form-group" style="margin-bottom:0"><label class="form-label">Mois</label><input class="form-input" type="month" id="monthly-month"></div>
+          <button class="btn btn-outline" onclick="proposeMonthlyInvoices()">1️⃣ Proposer la facture du mois</button>
+          <button class="btn btn-primary" id="btn-monthly-confirm" style="display:none" onclick="generateMonthlyInvoices()">2️⃣ Confirmer et générer les factures</button>
+        </div>
+        <div id="monthly-proposal"></div>
+      </div>
+
       <div class="card">
         <div class="card-title">💶 Factures <span class="badge badge-blue" style="font-size:10px">NF525 · Factur-X</span></div>
         <div id="invoices-list"></div>
@@ -521,6 +540,12 @@ body{font-family:'Nunito',sans-serif;background:var(--bg);color:var(--text);min-
             <div class="stat-row"><div><div style="font-size:13px;font-weight:700">Notifications e-mail</div><div style="font-size:11px;color:var(--text-muted)">Résumé hebdomadaire par e-mail</div></div><div class="toggle" onclick="toggleNotif('email')"><div class="toggle-sw on" id="notif-email"></div></div></div>
           </div>
         </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-title">🔗 Intégrations calendrier</div>
+        <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px">Connectez votre agenda pour importer vos sessions et générer vos factures du mois en 2 clics.</p>
+        <div id="calendar-integrations"></div>
       </div>
     </div>
   </main>
@@ -806,7 +831,7 @@ function nav(page, el) {
   document.getElementById('page-'+page).classList.add('active');
   if(el)el.classList.add('active');
   document.getElementById('page-title').textContent=pageTitles[page]||page;
-  if(page==='planning')loadSessions();
+  if(page==='planning'){loadSessions();loadCalendarPending();}
   if(page==='invoices')loadInvoices();
   if(page==='clients')loadClients();
   if(page==='qualiopi')loadQualiopi();
@@ -891,6 +916,72 @@ async function invoiceFromSession(id) {
   try { const d=await api('POST',`/api/invoices/from-session/${id}`); toast(`Facture ${d.invoice.invoice_number} créée !`,'success'); loadSessions(); } catch(e){toast(e.message,'error');}
 }
 
+// ===== CALENDRIER — ÉVÉNEMENTS À VALIDER =====
+async function syncCalendars() {
+  try {
+    const d=await api('POST','/api/calendar/sync',{});
+    (d.errors||[]).forEach(e=>toast(`${e.provider}: ${e.message}`,'error'));
+    toast(d.message,'success');
+    loadCalendarPending();
+  } catch(e){toast(e.message,'error');}
+}
+
+async function loadCalendarPending() {
+  try {
+    const month=new Date().toISOString().slice(0,7);
+    const d=await api('GET',`/api/calendar/pending?month=${month}`);
+    const events=d.events||[];
+    const card=document.getElementById('calendar-pending-card');
+    const el=document.getElementById('calendar-pending-list');
+    if(!events.length){card.style.display='none';el.innerHTML='';return;}
+    card.style.display='';
+    const [clientsRes,formationsRes]=await Promise.all([
+      api('GET','/api/clients').catch(()=>({clients:[]})),
+      api('GET','/api/formations').catch(()=>({formations:[]}))
+    ]);
+    const clientOpts='<option value="">-- Client --</option>'+(clientsRes.clients||[]).map(c=>`<option value="${c.id}">${c.name}</option>`).join('');
+    const formOpts='<option value="">-- Formation (optionnel) --</option>'+(formationsRes.formations||[]).map(f=>`<option value="${f.id}">${f.title}</option>`).join('');
+    el.innerHTML=events.map(e=>`
+      <div style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;margin-bottom:10px">
+        <div style="font-weight:800;font-size:13px">${e.title}</div>
+        <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px">${fmtDT(e.start_datetime)} → ${fmtDT(e.end_datetime)} · ${e.location||e.provider}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+          <select class="form-select" id="pend-client-${e.id}">${clientOpts}</select>
+          <select class="form-select" id="pend-form-${e.id}">${formOpts}</select>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px">
+          <input class="form-input" type="number" min="0" placeholder="Nb participants" id="pend-learners-${e.id}">
+          <input class="form-input" placeholder="Prestataire (optionnel)" id="pend-prest-${e.id}">
+          <select class="form-select" id="pend-presttype-${e.id}"><option value="interne">Interne</option><option value="sous_traitant">Sous-traitant</option></select>
+        </div>
+        <div class="flex-gap">
+          <button class="btn btn-primary btn-sm" onclick="confirmPendingEvent('${e.id}')">✓ Confirmer</button>
+          <button class="btn btn-outline btn-sm" onclick="dismissPendingEvent('${e.id}')">Ignorer</button>
+        </div>
+      </div>`).join('');
+  } catch(e){console.error(e);}
+}
+
+async function confirmPendingEvent(id) {
+  const client_id=document.getElementById(`pend-client-${id}`).value;
+  if(!client_id){toast('Sélectionnez un client','error');return;}
+  try {
+    await api('POST',`/api/calendar/pending/${id}/confirm`,{
+      client_id,
+      formation_id:document.getElementById(`pend-form-${id}`).value||null,
+      learners_count:parseInt(document.getElementById(`pend-learners-${id}`).value)||0,
+      prestataire_name:document.getElementById(`pend-prest-${id}`).value||null,
+      prestataire_type:document.getElementById(`pend-presttype-${id}`).value
+    });
+    toast('Session créée à partir du calendrier ✅','success');
+    loadCalendarPending(); loadSessions();
+  } catch(e){toast(e.message,'error');}
+}
+
+async function dismissPendingEvent(id) {
+  try { await api('POST',`/api/calendar/pending/${id}/dismiss`); loadCalendarPending(); } catch(e){toast(e.message,'error');}
+}
+
 // ===== INVOICES =====
 async function loadInvoices() {
   try {
@@ -925,6 +1016,68 @@ async function loadInvoices() {
 async function sendInvoice(id) { try { await api('PUT',`/api/invoices/${id}`,{status:'envoyee'}); toast('Facture envoyée','success'); loadInvoices(); } catch(e){toast(e.message,'error');} }
 async function markPaid(id) { try { await api('PUT',`/api/invoices/${id}`,{status:'payee'}); toast('Facture marquée payée ✅','success'); loadInvoices(); loadDashboard(); } catch(e){toast(e.message,'error');} }
 async function sendReminder(id) { toast('Relance envoyée par e-mail 📧','success'); }
+
+// ===== FACTURATION MENSUELLE (2 clics) =====
+let monthlyGroups = [];
+
+async function proposeMonthlyInvoices() {
+  const monthEl=document.getElementById('monthly-month');
+  if(!monthEl.value) monthEl.value=new Date().toISOString().slice(0,7);
+  const btn=document.getElementById('btn-monthly-confirm');
+  const el=document.getElementById('monthly-proposal');
+  try {
+    const d=await api('GET',`/api/invoices/monthly-proposal?month=${monthEl.value}`);
+    monthlyGroups=d.groups||[];
+    if(!monthlyGroups.length){
+      el.innerHTML='<div class="empty-state"><div class="ei">📅</div><h3>Aucune session à facturer</h3><p>Aucune session réalisée et non facturée pour ce mois.</p></div>';
+      btn.style.display='none';
+      return;
+    }
+    el.innerHTML=monthlyGroups.map((g,gi)=>`
+      <div style="border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);padding:14px;margin-bottom:10px">
+        <div class="flex-between mb-8"><b style="font-size:13px">${g.client_name}</b><span style="font-size:12px;color:var(--text-muted)">${g.lines.length} session(s)</span></div>
+        <table class="table"><thead><tr><th>Session</th><th>Date</th><th>Heures</th><th>Montant HT</th></tr></thead><tbody>${
+          g.lines.map((l,li)=>`<tr>
+            <td>${l.description}</td>
+            <td>${fmtDate(l.start_datetime)}</td>
+            <td>${l.hours} h</td>
+            <td><input class="form-input" type="number" min="0" step="0.01" style="width:120px" value="${l.amount_ht}" data-group="${gi}" data-line="${li}" oninput="recalcMonthlyGroup(${gi})"></td>
+          </tr>`).join('')
+        }</tbody></table>
+        <div class="flex-between mt-8" style="font-size:13px;font-weight:800">Sous-total HT <span id="monthly-subtotal-${gi}">${fmt(g.subtotal_ht)}</span></div>
+      </div>`).join('') +
+      `<div class="flex-between" style="font-size:14px;font-weight:900;padding-top:4px">Total HT <span id="monthly-grandtotal">${fmt(monthlyGroups.reduce((s,g)=>s+g.subtotal_ht,0))}</span></div>`;
+    btn.style.display='';
+  } catch(e){toast(e.message,'error');}
+}
+
+function recalcMonthlyGroup(gi) {
+  const inputs=document.querySelectorAll(`input[data-group="${gi}"]`);
+  let subtotal=0;
+  inputs.forEach(inp=>{
+    const li=parseInt(inp.dataset.line);
+    const v=parseFloat(inp.value)||0;
+    monthlyGroups[gi].lines[li].amount_ht=v;
+    subtotal+=v;
+  });
+  monthlyGroups[gi].subtotal_ht=subtotal;
+  document.getElementById(`monthly-subtotal-${gi}`).textContent=fmt(subtotal);
+  const gt=document.getElementById('monthly-grandtotal');
+  if(gt)gt.textContent=fmt(monthlyGroups.reduce((s,g)=>s+g.subtotal_ht,0));
+}
+
+async function generateMonthlyInvoices() {
+  if(!monthlyGroups.length){toast('Aucune proposition à confirmer','error');return;}
+  try {
+    const groups=monthlyGroups.map(g=>({client_id:g.client_id,lines:g.lines.map(l=>({session_id:l.session_id,description:l.description,amount_ht:l.amount_ht}))}));
+    const d=await api('POST','/api/invoices/monthly-generate',{groups});
+    toast(`${d.invoices.length} facture(s) générée(s) ✅`,'success');
+    monthlyGroups=[];
+    document.getElementById('monthly-proposal').innerHTML='';
+    document.getElementById('btn-monthly-confirm').style.display='none';
+    loadInvoices(); loadDashboard();
+  } catch(e){toast(e.message,'error');}
+}
 
 // ===== CLIENTS =====
 async function loadClients() {
@@ -985,6 +1138,41 @@ async function loadSettings() {
     if(s.notif_session_reminder===false)document.getElementById('notif-session').classList.remove('on');
     if(s.notif_email===false)document.getElementById('notif-email').classList.remove('on');
   } catch(e){console.error(e);}
+  loadCalendarIntegrations();
+}
+
+// ===== INTÉGRATIONS CALENDRIER =====
+const providerLabels={google:{name:'Google Calendar',icon:'📅'},outlook:{name:'Outlook',icon:'📧'}};
+
+async function loadCalendarIntegrations() {
+  const el=document.getElementById('calendar-integrations');
+  try {
+    const d=await api('GET','/api/calendar/connections');
+    const byProvider={};
+    (d.connections||[]).forEach(c=>byProvider[c.provider]=c);
+    el.innerHTML=Object.keys(providerLabels).map(p=>{
+      const label=providerLabels[p];
+      const conn=byProvider[p];
+      if(!conn){
+        return `<div class="stat-row"><div style="display:flex;align-items:center;gap:8px"><span style="font-size:18px">${label.icon}</span><div style="font-size:13px;font-weight:700">${label.name}</div></div><button class="btn btn-outline btn-sm" onclick="connectCalendar('${p}')">Connecter</button></div>`;
+      }
+      if(conn.status==='error'){
+        return `<div class="stat-row"><div style="display:flex;align-items:center;gap:8px"><span style="font-size:18px">${label.icon}</span><div><div style="font-size:13px;font-weight:700">${label.name}</div><div style="font-size:11px;color:var(--red)">⚠️ Reconnexion nécessaire</div></div></div><button class="btn btn-primary btn-sm" onclick="connectCalendar('${p}')">Reconnecter</button></div>`;
+      }
+      return `<div class="stat-row"><div style="display:flex;align-items:center;gap:8px"><span style="font-size:18px">${label.icon}</span><div><div style="font-size:13px;font-weight:700">${label.name}</div><div style="font-size:11px;color:var(--green)">✅ Connecté${conn.account_email?' · '+conn.account_email:''}</div></div></div><button class="btn btn-outline btn-sm" style="color:var(--red)" onclick="disconnectCalendar('${conn.id}')">Déconnecter</button></div>`;
+    }).join('');
+  } catch(e){el.innerHTML='';console.error(e);}
+}
+
+async function connectCalendar(provider) {
+  try {
+    const d=await api('GET',`/api/calendar/${provider}/auth-url`);
+    window.location.href=d.url;
+  } catch(e){toast(e.message,'error');}
+}
+
+async function disconnectCalendar(id) {
+  try { await api('DELETE',`/api/calendar/connections/${id}`); toast('Calendrier déconnecté','success'); loadCalendarIntegrations(); } catch(e){toast(e.message,'error');}
 }
 
 async function saveSettings() {
@@ -1135,11 +1323,22 @@ async function createEvidence() {
 }
 
 // ===== INIT =====
+function handleCalendarRedirect() {
+  const params=new URLSearchParams(window.location.search);
+  const status=params.get('calendar');
+  if(!status)return;
+  if(status==='connected')toast(`Calendrier ${params.get('provider')||''} connecté ✅`,'success');
+  else toast('Échec de la connexion au calendrier','error');
+  window.history.replaceState({},'',window.location.pathname);
+  nav('settings',document.querySelectorAll('.nav-item')[5]);
+}
+
 async function init() {
   if(token && currentUser) {
     try {
       await api('GET','/api/auth/me');
       enterApp();
+      handleCalendarRedirect();
     } catch {
       localStorage.removeItem('fp_token');localStorage.removeItem('fp_user');token='';currentUser=null;
     }

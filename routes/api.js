@@ -126,9 +126,9 @@ router.get('/sessions', (req, res) => {
 });
 
 router.post('/sessions', (req, res) => {
-  const { formation_id, client_id, title, start_datetime, end_datetime, type, location, learners_count, notes } = req.body;
+  const { formation_id, client_id, title, start_datetime, end_datetime, type, location, learners_count, notes, prestataire_name, prestataire_type } = req.body;
   if (!title || !start_datetime || !end_datetime) return res.status(400).json({ error: 'Titre, début et fin requis' });
-  const s = { id: uuidv4(), user_id: req.user.id, formation_id: formation_id||null, client_id: client_id||null, title, start_datetime, end_datetime, type: type||'presentiel', location: location||'', status: 'planifiee', learners_count: parseInt(learners_count)||0, notes: notes||'', invoice_id: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+  const s = { id: uuidv4(), user_id: req.user.id, formation_id: formation_id||null, client_id: client_id||null, title, start_datetime, end_datetime, type: type||'presentiel', location: location||'', status: 'planifiee', learners_count: parseInt(learners_count)||0, notes: notes||'', invoice_id: null, source: 'manual', calendar_event_id: null, prestataire_name: prestataire_name||null, prestataire_type: prestataire_type||'interne', created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
   db.get('sessions').push(s).write();
   res.status(201).json({ message: 'Session créée', session: s });
 });
@@ -203,6 +203,67 @@ router.post('/invoices/from-session/:sessionId', (req, res) => {
   db.get('invoices').push(invoice).write();
   db.get('sessions').find({ id: session.id }).assign({ invoice_id: invoice.id, updated_at: now }).write();
   res.status(201).json({ message: 'Facture générée', invoice });
+});
+
+// Monthly invoice proposal — sessions réalisées, non facturées, groupées par client
+router.get('/invoices/monthly-proposal', (req, res) => {
+  const uid = req.user.id;
+  const month = req.query.month || new Date().toISOString().slice(0, 7);
+  const sessions = db.get('sessions')
+    .filter(s => s.user_id === uid && s.status === 'realisee' && !s.invoice_id && s.start_datetime.slice(0, 7) === month)
+    .value();
+
+  const groups = {};
+  sessions.forEach(s => {
+    if (!s.client_id) return;
+    if (!groups[s.client_id]) {
+      const client = db.get('clients').find({ id: s.client_id }).value();
+      groups[s.client_id] = { client_id: s.client_id, client_name: client ? client.name : '—', lines: [], subtotal_ht: 0 };
+    }
+    const formation = s.formation_id ? db.get('formations').find({ id: s.formation_id }).value() : null;
+    const hours = Math.round(((new Date(s.end_datetime) - new Date(s.start_datetime)) / 3600000) * 10) / 10;
+    const amount_ht = formation ? formation.price_ht : 0;
+    groups[s.client_id].lines.push({ session_id: s.id, description: s.title, start_datetime: s.start_datetime, hours, amount_ht });
+    groups[s.client_id].subtotal_ht += amount_ht;
+  });
+
+  res.json({ month, groups: Object.values(groups) });
+});
+
+// Monthly invoice generation — one consolidated invoice per client group
+router.post('/invoices/monthly-generate', (req, res) => {
+  const uid = req.user.id;
+  const { groups } = req.body;
+  if (!Array.isArray(groups) || !groups.length) return res.status(400).json({ error: 'Aucun groupe à facturer' });
+
+  const settings = db.get('settings').find({ user_id: uid }).value();
+  const created = [];
+
+  groups.forEach(g => {
+    if (!g.client_id || !Array.isArray(g.lines) || !g.lines.length) return;
+    const ht = g.lines.reduce((s, l) => s + (parseFloat(l.amount_ht) || 0), 0);
+    const tva = 20;
+    const tvaAmt = ht * tva / 100;
+    const ttc = ht + tvaAmt;
+    const num = nextInvoiceNumber(uid);
+    const hash = crypto.createHash('sha256').update(num + uid + ht).digest('hex').substring(0, 32);
+    const now = new Date().toISOString();
+    const ech = new Date(Date.now() + (settings?.default_payment_terms || 30) * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const sessionIds = g.lines.map(l => l.session_id).filter(Boolean);
+    const invoice = {
+      id: uuidv4(), user_id: uid, client_id: g.client_id, session_id: sessionIds[0] || null, session_ids: sessionIds,
+      invoice_number: num, status: 'brouillon', date_emission: now.split('T')[0], date_echeance: ech,
+      amount_ht: ht, tva_rate: tva, amount_tva: tvaAmt, amount_ttc: ttc,
+      description: `Facturation mensuelle — ${g.lines.length} session(s)`,
+      lines: g.lines.map(l => ({ session_id: l.session_id, description: l.description, hours: l.hours, amount_ht: parseFloat(l.amount_ht) || 0 })),
+      payment_date: null, nf525_hash: hash, reminder_count: 0, notes: '', created_at: now, updated_at: now,
+    };
+    db.get('invoices').push(invoice).write();
+    sessionIds.forEach(sid => db.get('sessions').find({ id: sid }).assign({ invoice_id: invoice.id, updated_at: now }).write());
+    created.push(invoice);
+  });
+
+  res.status(201).json({ message: `${created.length} facture(s) générée(s)`, invoices: created });
 });
 
 // ===== QUALIOPI =====

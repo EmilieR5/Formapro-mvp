@@ -155,6 +155,21 @@ GET             /api/audit
 GET             /health
 ```
 
+### Calendrier (authentifié — nécessite `GOOGLE_CLIENT_ID`/`MS_CLIENT_ID`, voir `.env.example`)
+
+```text
+GET    /api/calendar/connections
+GET    /api/calendar/:provider/auth-url      provider = google | outlook
+GET    /api/calendar/:provider/callback      (public — redirection OAuth)
+DELETE /api/calendar/connections/:id
+POST   /api/calendar/sync                    { month?: "YYYY-MM" }
+GET    /api/calendar/pending?month=YYYY-MM
+POST   /api/calendar/pending/:id/confirm     { client_id, formation_id?, learners_count?, prestataire_name?, prestataire_type? }
+POST   /api/calendar/pending/:id/dismiss
+GET    /api/invoices/monthly-proposal?month=YYYY-MM
+POST   /api/invoices/monthly-generate        { groups: [{ client_id, lines: [{ session_id, description, amount_ht }] }] }
+```
+
 ---
 
 ## 🗃️ Stack technique

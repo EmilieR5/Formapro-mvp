@@ -69,6 +69,7 @@ const apiRoutes        = require('./routes/api');
 const formationsRoutes = require('./routes/formations');
 const learnersRoutes   = require('./routes/learners');
 const bpfRoutes        = require('./routes/bpf');
+const calendarRoutes   = require('./routes/calendar');
 
 // Auth (rate limited)
 app.use('/api/auth/login',          authLimiter);
@@ -80,6 +81,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/formations', apiLimiter, formationsRoutes);
 app.use('/api/learners',   apiLimiter, learnersRoutes);
 app.use('/api/bpf',        apiLimiter, bpfRoutes);
+app.use('/api/calendar',   apiLimiter, calendarRoutes);
 app.use('/api',            apiLimiter, apiRoutes);
 
 // ===== STATIC FILES =====

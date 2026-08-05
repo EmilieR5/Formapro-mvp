@@ -28,7 +28,9 @@ db.defaults({
   qualiopi: [],
   documents: [],
   notifications: [],
-  settings: []
+  settings: [],
+  calendar_connections: [],
+  calendar_pending_events: []
 }).write();
 
 // Helper: next invoice number NF525

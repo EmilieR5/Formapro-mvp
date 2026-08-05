@@ -52,6 +52,16 @@ router.get('/', (req, res) => {
   const qualiopi = db.get('qualiopi').filter({ user_id: uid }).value();
   const qualiopiScore = Math.min(Math.round((qualiopi.length / 14) * 100), 100);
 
+  const prestataires = {};
+  sessions.forEach(s => {
+    const name = s.prestataire_name || 'Moi-même';
+    const diff = (new Date(s.end_datetime) - new Date(s.start_datetime)) / 3600000;
+    if (!prestataires[name]) prestataires[name] = { name, type: s.prestataire_type || 'interne', hours: 0, sessions_count: 0 };
+    prestataires[name].hours += isNaN(diff) ? 0 : diff;
+    prestataires[name].sessions_count += 1;
+  });
+  const byPrestataire = Object.values(prestataires).map(p => ({ ...p, hours: Math.round(p.hours * 10) / 10 }));
+
   res.json({
     year,
     generated_at: new Date().toISOString(),
@@ -79,6 +89,7 @@ router.get('/', (req, res) => {
       preuves_count: qualiopi.length,
       certifie: qualiopiScore >= 80
     },
+    by_prestataire: byPrestataire,
     sessions_detail: sessions,
     invoices_detail: invoices
   });
