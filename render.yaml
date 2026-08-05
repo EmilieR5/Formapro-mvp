@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: formapro-mvp
+    env: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: SUPABASE_URL
+        value: https://kgfbahfqzjtknynvskvg.supabase.co
+      - key: SUPABASE_ANON_KEY
+        value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtnZmJhaGZxemp0a255bnZza3ZnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA5MDM5NjgsImV4cCI6MjA5NjQ3OTk2OH0.MvFmty6QqLvCs88VOI7VgXpN5-pmnJIPtx4PoxYvXzI

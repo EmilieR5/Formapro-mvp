@@ -4,12 +4,20 @@ const { v4: uuidv4 } = require('uuid');
 const bcrypt = require('bcryptjs');
 const path = require('path');
 const fs = require('fs');
+const backup = require('./lib/backup');
 
 const DATA_DIR = path.join(__dirname, 'data');
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const adapter = new FileSync(path.join(DATA_DIR, 'formapro.json'));
 const db = low(adapter);
+
+// Sur les hébergeurs sans disque persistant, chaque écriture locale déclenche
+// aussi une sauvegarde distante (debounced) — voir lib/backup.js
+if (backup.enabled) {
+  const rawWrite = adapter.write.bind(adapter);
+  adapter.write = (data) => { rawWrite(data); backup.schedulePush(data); };
+}
 
 // Initialize schema
 db.defaults({

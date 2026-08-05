@@ -46,13 +46,23 @@ curl https://votre-app.up.railway.app/health
 
 ---
 
-## 🟣 Déploiement alternatif Render
+## 🟣 Déploiement alternatif Render (recommandé si Railway n'est pas accessible)
 
+Ce repo contient un `render.yaml` (Blueprint) prêt à l'emploi : `JWT_SECRET`/`JWT_REFRESH_SECRET` sont générés automatiquement, et une sauvegarde/restauration Supabase (`lib/backup.js`) compense l'absence de disque persistant sur le plan gratuit.
+
+1. Cliquer : [Déployer sur Render](https://render.com/deploy?repo=https://github.com/EmilieR5/Formapro-mvp)
+2. Autoriser Render à accéder au dépôt GitHub si demandé, puis **Apply**
+3. Attendre la fin du build (2-3 min) — l'URL publique apparaît sur la page du service (`https://formapro-mvp-xxxx.onrender.com`)
+4. Vérifier `https://votre-url.onrender.com/health` → doit répondre `{"status":"ok",...}`
+
+Le plan gratuit Render met le service en veille après 15 min d'inactivité ; la première requête après une veille prend quelques secondes (cold start), et les données sont automatiquement restaurées depuis Supabase à chaque redémarrage.
+
+Déploiement manuel (sans Blueprint) :
 1. [render.com](https://render.com) → **New Web Service**
 2. Connecter le repo GitHub
 3. Build command : `npm install`
 4. Start command : `node server.js`
-5. Même variables d'environnement que Railway
+5. Mêmes variables d'environnement que Railway, plus `SUPABASE_URL`/`SUPABASE_ANON_KEY` (voir `render.yaml`) pour la persistance
 
 ---
 

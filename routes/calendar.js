@@ -5,7 +5,7 @@ const { v4: uuidv4 } = require('uuid');
 const { db } = require('../db');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'fp_jwt_dev_secret_change_in_production_2026';
-const BASE_URL = process.env.BASE_URL || 'http://localhost:3000';
+const BASE_URL = process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000';
 
 function auth(req, res, next) {
   const token = (req.cookies && req.cookies.access_token) || (req.headers.authorization||'').replace('Bearer ','');
