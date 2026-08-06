@@ -3,6 +3,7 @@ const router = express.Router();
 const jwt = require('jsonwebtoken');
 const { v4: uuidv4 } = require('uuid');
 const { db } = require('../db');
+const tokenCrypto = require('../lib/crypto');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'fp_jwt_dev_secret_change_in_production_2026';
 const BASE_URL = process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000';
@@ -178,8 +179,8 @@ router.get('/:provider/callback', async (req, res) => {
     const existing = db.get('calendar_connections').find({ user_id: decoded.sub, provider }).value();
     const record = {
       user_id: decoded.sub, provider, account_email: email,
-      access_token: tokens.access_token,
-      refresh_token: tokens.refresh_token || existing?.refresh_token || null,
+      access_token: tokenCrypto.encrypt(tokens.access_token),
+      refresh_token: tokenCrypto.encrypt(tokens.refresh_token) || (existing?.refresh_token || null),
       expires_at: expiresAt, calendar_id: 'primary', status: 'active',
       last_synced_at: existing?.last_synced_at || null, updated_at: now,
     };
@@ -209,17 +210,18 @@ router.delete('/connections/:id', (req, res) => {
   res.json({ message: 'Calendrier déconnecté' });
 });
 
-// Ensure a connection has a usable access token, refreshing if needed.
+// Ensure a connection has a usable (decrypted) access token, refreshing if needed.
 async function ensureFreshToken(connection) {
   const soon = Date.now() + 5 * 60 * 1000;
-  if (new Date(connection.expires_at).getTime() > soon) return connection.access_token;
-  if (!connection.refresh_token) throw new Error('OAuth session expired and could not be refreshed');
+  if (new Date(connection.expires_at).getTime() > soon) return tokenCrypto.decrypt(connection.access_token);
+  const refreshToken = tokenCrypto.decrypt(connection.refresh_token);
+  if (!refreshToken) throw new Error('OAuth session expired and could not be refreshed');
   try {
-    const tokens = await refreshAccessToken(connection.provider, connection.refresh_token);
+    const tokens = await refreshAccessToken(connection.provider, refreshToken);
     const expiresAt = new Date(Date.now() + (tokens.expires_in || 3600) * 1000).toISOString();
     db.get('calendar_connections').find({ id: connection.id }).assign({
-      access_token: tokens.access_token,
-      refresh_token: tokens.refresh_token || connection.refresh_token,
+      access_token: tokenCrypto.encrypt(tokens.access_token),
+      refresh_token: tokens.refresh_token ? tokenCrypto.encrypt(tokens.refresh_token) : connection.refresh_token,
       expires_at: expiresAt, status: 'active', updated_at: new Date().toISOString(),
     }).write();
     return tokens.access_token;

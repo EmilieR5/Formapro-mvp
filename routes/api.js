@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const { v4: uuidv4 } = require('uuid');
 const crypto = require('crypto');
 const { db, nextInvoiceNumber } = require('../db');
+const cryptoLib = require('../lib/crypto');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'fp_jwt_dev_secret_change_in_production_2026';
 
@@ -389,7 +390,7 @@ router.get('/settings', (req, res) => {
   const user = db.get('users').find({ id: uid }).value();
   const settings = db.get('settings').find({ user_id: uid }).value() || {};
   const { password_hash, mfa_secret, ...safeUser } = user;
-  res.json({ user: safeUser, settings });
+  res.json({ user: safeUser, settings: { ...settings, bank_iban: cryptoLib.decrypt(settings.bank_iban) || '', bank_bic: cryptoLib.decrypt(settings.bank_bic) || '' } });
 });
 
 router.put('/settings', (req, res) => {
@@ -399,11 +400,13 @@ router.put('/settings', (req, res) => {
   if (first_name || last_name || phone || siret) {
     db.get('users').find({ id: uid }).assign({ ...(first_name && { first_name }), ...(last_name && { last_name }), ...(phone !== undefined && { phone }), ...(siret !== undefined && { siret }), ...(tva_number !== undefined && { tva_number }), ...(tva_exempt !== undefined && { tva_exempt }), ...(address !== undefined && { address }), ...(city !== undefined && { city }), ...(postal_code !== undefined && { postal_code }), updated_at: now }).write();
   }
+  const encIban = bank_iban !== undefined ? cryptoLib.encrypt(bank_iban) : undefined;
+  const encBic = bank_bic !== undefined ? cryptoLib.encrypt(bank_bic) : undefined;
   const existingSettings = db.get('settings').find({ user_id: uid }).value();
   if (existingSettings) {
-    db.get('settings').find({ user_id: uid }).assign({ ...(invoice_prefix !== undefined && { invoice_prefix }), ...(default_payment_terms !== undefined && { default_payment_terms: parseInt(default_payment_terms) }), ...(bank_iban !== undefined && { bank_iban }), ...(bank_bic !== undefined && { bank_bic }), ...(notif_invoice_reminder !== undefined && { notif_invoice_reminder }), ...(notif_session_reminder !== undefined && { notif_session_reminder }), ...(notif_email !== undefined && { notif_email }), updated_at: now }).write();
+    db.get('settings').find({ user_id: uid }).assign({ ...(invoice_prefix !== undefined && { invoice_prefix }), ...(default_payment_terms !== undefined && { default_payment_terms: parseInt(default_payment_terms) }), ...(encIban !== undefined && { bank_iban: encIban }), ...(encBic !== undefined && { bank_bic: encBic }), ...(notif_invoice_reminder !== undefined && { notif_invoice_reminder }), ...(notif_session_reminder !== undefined && { notif_session_reminder }), ...(notif_email !== undefined && { notif_email }), updated_at: now }).write();
   } else {
-    db.get('settings').push({ user_id: uid, invoice_prefix: invoice_prefix||'FP', default_payment_terms: parseInt(default_payment_terms)||30, bank_iban: bank_iban||'', bank_bic: bank_bic||'', notif_invoice_reminder: true, notif_session_reminder: true, notif_email: true, created_at: now, updated_at: now }).write();
+    db.get('settings').push({ user_id: uid, invoice_prefix: invoice_prefix||'FP', default_payment_terms: parseInt(default_payment_terms)||30, bank_iban: encIban||'', bank_bic: encBic||'', notif_invoice_reminder: true, notif_session_reminder: true, notif_email: true, created_at: now, updated_at: now }).write();
   }
   res.json({ message: 'Paramètres sauvegardés' });
 });

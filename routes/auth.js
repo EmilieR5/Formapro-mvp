@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const { v4: uuidv4 } = require('uuid');
 const crypto = require('crypto');
 const { db } = require('../db');
+const tokenCrypto = require('../lib/crypto');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'fp_jwt_dev_secret_change_in_production_2026';
 const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'fp_refresh_dev_secret_change_in_production_2026';
@@ -232,11 +233,12 @@ router.delete('/account', async (req, res) => {
     // côté fournisseur malgré la "suppression" du compte FormaPro.
     const connections = db.get('calendar_connections').filter({ user_id: decoded.sub }).value();
     for (const conn of connections) {
-      if (conn.provider === 'google' && conn.refresh_token) {
+      const refreshToken = tokenCrypto.decrypt(conn.refresh_token);
+      if (conn.provider === 'google' && refreshToken) {
         try {
           await fetch('https://oauth2.googleapis.com/revoke', {
             method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ token: conn.refresh_token }),
+            body: new URLSearchParams({ token: refreshToken }),
           });
         } catch (e) { console.error('[rgpd] Révocation Google échouée:', e.message); }
       }
@@ -276,7 +278,10 @@ router.get('/export-data', (req, res) => {
       export_date: new Date().toISOString(),
       rgpd_notice: 'Export RGPD — Article 20 — Droit à la portabilité',
       user: safeU,
-      settings: db.get('settings').find({ user_id: uid }).value() || null,
+      settings: (() => {
+        const s = db.get('settings').find({ user_id: uid }).value();
+        return s ? { ...s, bank_iban: tokenCrypto.decrypt(s.bank_iban) || '', bank_bic: tokenCrypto.decrypt(s.bank_bic) || '' } : null;
+      })(),
       clients: db.get('clients').filter({ user_id: uid }).value(),
       sessions: db.get('sessions').filter({ user_id: uid }).value(),
       invoices: db.get('invoices').filter({ user_id: uid }).value(),
