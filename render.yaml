@@ -16,5 +16,5 @@ services:
         generateValue: true
       - key: SUPABASE_URL
         value: https://kgfbahfqzjtknynvskvg.supabase.co
-      - key: SUPABASE_ANON_KEY
-        value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtnZmJhaGZxemp0a255bnZza3ZnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA5MDM5NjgsImV4cCI6MjA5NjQ3OTk2OH0.MvFmty6QqLvCs88VOI7VgXpN5-pmnJIPtx4PoxYvXzI
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false

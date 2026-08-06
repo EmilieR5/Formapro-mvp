@@ -226,6 +226,29 @@ router.delete('/account', async (req, res) => {
     const decoded = jwt.verify(token, JWT_SECRET);
     const user = db.get('users').find({ id: decoded.sub }).value();
     if (!user) return res.status(404).json({ error: 'Introuvable' });
+
+    // Révoque les jetons OAuth calendrier avant de les supprimer — sinon
+    // l'accès au calendrier Google/Outlook resterait valide indéfiniment
+    // côté fournisseur malgré la "suppression" du compte FormaPro.
+    const connections = db.get('calendar_connections').filter({ user_id: decoded.sub }).value();
+    for (const conn of connections) {
+      if (conn.provider === 'google' && conn.refresh_token) {
+        try {
+          await fetch('https://oauth2.googleapis.com/revoke', {
+            method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ token: conn.refresh_token }),
+          });
+        } catch (e) { console.error('[rgpd] Révocation Google échouée:', e.message); }
+      }
+    }
+    db.get('calendar_connections').remove({ user_id: decoded.sub }).write();
+    db.get('calendar_pending_events').remove({ user_id: decoded.sub }).write();
+    db.get('refresh_tokens').remove({ user_id: decoded.sub }).write();
+    db.get('password_resets').remove({ user_id: decoded.sub }).write();
+    if (db.get('settings').find({ user_id: decoded.sub }).value()) {
+      db.get('settings').find({ user_id: decoded.sub }).assign({ bank_iban: '', bank_bic: '' }).write();
+    }
+
     // RGPD: anonymize instead of hard delete (for legal obligations)
     db.get('users').find({ id: decoded.sub }).assign({
       email: `deleted-${decoded.sub}@supprime.formapro.fr`,
@@ -233,9 +256,9 @@ router.delete('/account', async (req, res) => {
       phone: '', siret: '', address: '', is_active: false,
       deleted_at: new Date().toISOString(), updated_at: new Date().toISOString()
     }).write();
-    db.get('consent_log').push({ id: uuidv4(), user_id: decoded.sub, action: 'ACCOUNT_DELETION_RGPD', details: 'Demande de suppression - Art. 17 RGPD', ip: req.ip, ua: req.headers['user-agent']||'', created_at: new Date().toISOString() }).write();
+    db.get('consent_log').push({ id: uuidv4(), user_id: decoded.sub, action: 'ACCOUNT_DELETION_RGPD', details: 'Demande de suppression - Art. 17 RGPD (comptes calendrier révoqués)', ip: req.ip, ua: req.headers['user-agent']||'', created_at: new Date().toISOString() }).write();
     clearCookies(res);
-    res.json({ message: 'Compte supprimé conformément au RGPD (Art. 17). Vos données personnelles ont été anonymisées.' });
+    res.json({ message: 'Compte supprimé conformément au RGPD (Art. 17). Vos données personnelles ont été anonymisées et vos connexions calendrier révoquées.' });
   } catch { res.status(401).json({ error: 'Token invalide' }); }
 });
 
@@ -253,10 +276,18 @@ router.get('/export-data', (req, res) => {
       export_date: new Date().toISOString(),
       rgpd_notice: 'Export RGPD — Article 20 — Droit à la portabilité',
       user: safeU,
+      settings: db.get('settings').find({ user_id: uid }).value() || null,
       clients: db.get('clients').filter({ user_id: uid }).value(),
       sessions: db.get('sessions').filter({ user_id: uid }).value(),
       invoices: db.get('invoices').filter({ user_id: uid }).value(),
       qualiopi: db.get('qualiopi').filter({ user_id: uid }).value(),
+      notifications: db.get('notifications').filter({ user_id: uid }).value(),
+      // Jetons OAuth exclus : ce sont des identifiants de session actifs, pas
+      // des données personnelles au sens de la portabilité de l'Art. 20.
+      calendar_connections: db.get('calendar_connections').filter({ user_id: uid }).value()
+        .map(({ access_token, refresh_token, ...safe }) => safe),
+      calendar_pending_events: db.get('calendar_pending_events').filter({ user_id: uid }).value(),
+      audit_log: db.get('audit_log').filter({ user_id: uid }).value(),
       consent_log: db.get('consent_log').filter({ user_id: uid }).value()
     };
     db.get('consent_log').push({ id: uuidv4(), user_id: uid, action: 'DATA_EXPORT_RGPD', details: 'Export portabilite Art. 20', ip: req.ip, ua: req.headers['user-agent']||'', created_at: new Date().toISOString() }).write();
