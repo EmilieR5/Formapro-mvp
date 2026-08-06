@@ -25,6 +25,15 @@ function auth(req, res, next) {
 
 router.use(auth);
 
+// Vérifie qu'une référence (client, formation) appartient bien à l'utilisateur
+// courant avant de l'accepter — évite qu'un formateur rattache ses propres
+// sessions/factures au client d'un autre formateur (fuite du nom du tiers
+// par enrichissement lors de l'affichage).
+function ownsRecord(collection, id, uid) {
+  if (!id) return true;
+  return !!db.get(collection).find({ id, user_id: uid }).value();
+}
+
 // ===== DASHBOARD =====
 router.get('/dashboard', (req, res) => {
   const uid = req.user.id;
@@ -56,7 +65,7 @@ router.get('/dashboard', (req, res) => {
   const upcomingSessions = sessions.filter(s => s.start_datetime >= now.toISOString().split('T')[0] && s.status === 'planifiee')
     .sort((a,b) => a.start_datetime.localeCompare(b.start_datetime)).slice(0,4)
     .map(s => {
-      const client = db.get('clients').find({ id: s.client_id }).value();
+      const client = db.get('clients').find({ id: s.client_id, user_id: uid }).value();
       return { ...s, client_name: client ? client.name : '—' };
     });
 
@@ -110,7 +119,16 @@ router.post('/formations', (req, res) => {
 router.put('/formations/:id', (req, res) => {
   const f = db.get('formations').find({ id: req.params.id, user_id: req.user.id }).value();
   if (!f) return res.status(404).json({ error: 'Formation introuvable' });
-  db.get('formations').find({ id: req.params.id }).assign({ ...req.body, updated_at: new Date().toISOString() }).write();
+  const { title, description, duration_hours, price_ht, tva_rate, type, category } = req.body;
+  const updates = { updated_at: new Date().toISOString() };
+  if (title !== undefined) updates.title = title;
+  if (description !== undefined) updates.description = description;
+  if (duration_hours !== undefined) updates.duration_hours = parseFloat(duration_hours) || 0;
+  if (price_ht !== undefined) updates.price_ht = parseFloat(price_ht) || 0;
+  if (tva_rate !== undefined) updates.tva_rate = parseFloat(tva_rate) || 20;
+  if (type !== undefined) updates.type = type;
+  if (category !== undefined) updates.category = category;
+  db.get('formations').find({ id: req.params.id, user_id: req.user.id }).assign(updates).write();
   res.json({ message: 'Formation mise à jour' });
 });
 
@@ -118,8 +136,8 @@ router.put('/formations/:id', (req, res) => {
 router.get('/sessions', (req, res) => {
   const sessions = db.get('sessions').filter({ user_id: req.user.id }).orderBy(['start_datetime'], ['desc']).value();
   const enriched = sessions.map(s => {
-    const client = db.get('clients').find({ id: s.client_id }).value();
-    const formation = db.get('formations').find({ id: s.formation_id }).value();
+    const client = db.get('clients').find({ id: s.client_id, user_id: req.user.id }).value();
+    const formation = db.get('formations').find({ id: s.formation_id, user_id: req.user.id }).value();
     return { ...s, client_name: client ? client.name : '—', formation_title: formation ? formation.title : s.title };
   });
   res.json({ sessions: enriched });
@@ -128,6 +146,8 @@ router.get('/sessions', (req, res) => {
 router.post('/sessions', (req, res) => {
   const { formation_id, client_id, title, start_datetime, end_datetime, type, location, learners_count, notes, prestataire_name, prestataire_type } = req.body;
   if (!title || !start_datetime || !end_datetime) return res.status(400).json({ error: 'Titre, début et fin requis' });
+  if (!ownsRecord('clients', client_id, req.user.id)) return res.status(400).json({ error: 'Client introuvable' });
+  if (!ownsRecord('formations', formation_id, req.user.id)) return res.status(400).json({ error: 'Formation introuvable' });
   const s = { id: uuidv4(), user_id: req.user.id, formation_id: formation_id||null, client_id: client_id||null, title, start_datetime, end_datetime, type: type||'presentiel', location: location||'', status: 'planifiee', learners_count: parseInt(learners_count)||0, notes: notes||'', invoice_id: null, source: 'manual', calendar_event_id: null, prestataire_name: prestataire_name||null, prestataire_type: prestataire_type||'interne', created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
   db.get('sessions').push(s).write();
   res.status(201).json({ message: 'Session créée', session: s });
@@ -136,7 +156,23 @@ router.post('/sessions', (req, res) => {
 router.put('/sessions/:id', (req, res) => {
   const s = db.get('sessions').find({ id: req.params.id, user_id: req.user.id }).value();
   if (!s) return res.status(404).json({ error: 'Session introuvable' });
-  db.get('sessions').find({ id: req.params.id }).assign({ ...req.body, updated_at: new Date().toISOString() }).write();
+  const { formation_id, client_id, title, start_datetime, end_datetime, type, location, status, learners_count, notes, prestataire_name, prestataire_type } = req.body;
+  if (client_id !== undefined && !ownsRecord('clients', client_id, req.user.id)) return res.status(400).json({ error: 'Client introuvable' });
+  if (formation_id !== undefined && !ownsRecord('formations', formation_id, req.user.id)) return res.status(400).json({ error: 'Formation introuvable' });
+  const updates = { updated_at: new Date().toISOString() };
+  if (formation_id !== undefined) updates.formation_id = formation_id;
+  if (client_id !== undefined) updates.client_id = client_id;
+  if (title !== undefined) updates.title = title;
+  if (start_datetime !== undefined) updates.start_datetime = start_datetime;
+  if (end_datetime !== undefined) updates.end_datetime = end_datetime;
+  if (type !== undefined) updates.type = type;
+  if (location !== undefined) updates.location = location;
+  if (status !== undefined) updates.status = status;
+  if (learners_count !== undefined) updates.learners_count = parseInt(learners_count) || 0;
+  if (notes !== undefined) updates.notes = notes;
+  if (prestataire_name !== undefined) updates.prestataire_name = prestataire_name;
+  if (prestataire_type !== undefined) updates.prestataire_type = prestataire_type;
+  db.get('sessions').find({ id: req.params.id, user_id: req.user.id }).assign(updates).write();
   res.json({ message: 'Session mise à jour', session: db.get('sessions').find({ id: req.params.id }).value() });
 });
 
@@ -151,7 +187,7 @@ router.delete('/sessions/:id', (req, res) => {
 router.get('/invoices', (req, res) => {
   const invoices = db.get('invoices').filter({ user_id: req.user.id }).orderBy(['date_emission'], ['desc']).value();
   const enriched = invoices.map(i => {
-    const client = db.get('clients').find({ id: i.client_id }).value();
+    const client = db.get('clients').find({ id: i.client_id, user_id: req.user.id }).value();
     return { ...i, client_name: client ? client.name : '—' };
   });
   res.json({ invoices: enriched });
@@ -160,6 +196,8 @@ router.get('/invoices', (req, res) => {
 router.post('/invoices', (req, res) => {
   const { client_id, session_id, description, amount_ht, tva_rate, date_echeance, notes } = req.body;
   if (!client_id || !amount_ht) return res.status(400).json({ error: 'Client et montant HT requis' });
+  if (!ownsRecord('clients', client_id, req.user.id)) return res.status(400).json({ error: 'Client introuvable' });
+  if (!ownsRecord('sessions', session_id, req.user.id)) return res.status(400).json({ error: 'Session introuvable' });
   const ht = parseFloat(amount_ht);
   const tva = parseFloat(tva_rate) || 20;
   const tvaAmt = ht * tva / 100;
@@ -177,9 +215,15 @@ router.put('/invoices/:id', (req, res) => {
   const inv = db.get('invoices').find({ id: req.params.id, user_id: req.user.id }).value();
   if (!inv) return res.status(404).json({ error: 'Facture introuvable' });
   if (['payee'].includes(inv.status) && req.body.status !== 'avoir') return res.status(400).json({ error: 'Facture payée — non modifiable' });
-  const updates = { ...req.body, updated_at: new Date().toISOString() };
-  if (req.body.status === 'payee' && !inv.payment_date) updates.payment_date = new Date().toISOString().split('T')[0];
-  db.get('invoices').find({ id: req.params.id }).assign(updates).write();
+  // Liste blanche stricte : le montant, le numéro et le hash NF525 ne sont
+  // jamais modifiables via cette route (intégrité de la numérotation légale).
+  const { status, notes, date_echeance } = req.body;
+  const updates = { updated_at: new Date().toISOString() };
+  if (status !== undefined) updates.status = status;
+  if (notes !== undefined) updates.notes = notes;
+  if (date_echeance !== undefined) updates.date_echeance = date_echeance;
+  if (status === 'payee' && !inv.payment_date) updates.payment_date = new Date().toISOString().split('T')[0];
+  db.get('invoices').find({ id: req.params.id, user_id: req.user.id }).assign(updates).write();
   res.json({ message: 'Facture mise à jour', invoice: db.get('invoices').find({ id: req.params.id }).value() });
 });
 
@@ -189,7 +233,7 @@ router.post('/invoices/from-session/:sessionId', (req, res) => {
   const session = db.get('sessions').find({ id: req.params.sessionId, user_id: uid }).value();
   if (!session) return res.status(404).json({ error: 'Session introuvable' });
   if (session.invoice_id) return res.status(400).json({ error: 'Cette session a déjà une facture' });
-  const formation = session.formation_id ? db.get('formations').find({ id: session.formation_id }).value() : null;
+  const formation = session.formation_id ? db.get('formations').find({ id: session.formation_id, user_id: uid }).value() : null;
   const ht = formation ? formation.price_ht : 0;
   const tva = formation ? formation.tva_rate : 20;
   const tvaAmt = ht * tva / 100;
@@ -217,10 +261,10 @@ router.get('/invoices/monthly-proposal', (req, res) => {
   sessions.forEach(s => {
     if (!s.client_id) return;
     if (!groups[s.client_id]) {
-      const client = db.get('clients').find({ id: s.client_id }).value();
+      const client = db.get('clients').find({ id: s.client_id, user_id: uid }).value();
       groups[s.client_id] = { client_id: s.client_id, client_name: client ? client.name : '—', lines: [], subtotal_ht: 0 };
     }
-    const formation = s.formation_id ? db.get('formations').find({ id: s.formation_id }).value() : null;
+    const formation = s.formation_id ? db.get('formations').find({ id: s.formation_id, user_id: uid }).value() : null;
     const hours = Math.round(((new Date(s.end_datetime) - new Date(s.start_datetime)) / 3600000) * 10) / 10;
     const amount_ht = formation ? formation.price_ht : 0;
     groups[s.client_id].lines.push({ session_id: s.id, description: s.title, start_datetime: s.start_datetime, hours, amount_ht });
@@ -241,7 +285,15 @@ router.post('/invoices/monthly-generate', (req, res) => {
 
   groups.forEach(g => {
     if (!g.client_id || !Array.isArray(g.lines) || !g.lines.length) return;
-    const ht = g.lines.reduce((s, l) => s + (parseFloat(l.amount_ht) || 0), 0);
+    if (!ownsRecord('clients', g.client_id, uid)) return;
+    const sessionIdsRaw = g.lines.map(l => l.session_id).filter(Boolean);
+    // Ne rattache que les sessions qui appartiennent bien à l'utilisateur —
+    // sinon un id de session d'un autre formateur pourrait se voir attribuer
+    // un invoice_id qui n'est pas le sien.
+    const ownedSessionIds = new Set(sessionIdsRaw.filter(sid => ownsRecord('sessions', sid, uid)));
+    const lines = g.lines.filter(l => !l.session_id || ownedSessionIds.has(l.session_id));
+    if (!lines.length) return;
+    const ht = lines.reduce((s, l) => s + (parseFloat(l.amount_ht) || 0), 0);
     const tva = 20;
     const tvaAmt = ht * tva / 100;
     const ttc = ht + tvaAmt;
@@ -249,17 +301,17 @@ router.post('/invoices/monthly-generate', (req, res) => {
     const hash = crypto.createHash('sha256').update(num + uid + ht).digest('hex').substring(0, 32);
     const now = new Date().toISOString();
     const ech = new Date(Date.now() + (settings?.default_payment_terms || 30) * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const sessionIds = g.lines.map(l => l.session_id).filter(Boolean);
+    const sessionIds = [...ownedSessionIds];
     const invoice = {
       id: uuidv4(), user_id: uid, client_id: g.client_id, session_id: sessionIds[0] || null, session_ids: sessionIds,
       invoice_number: num, status: 'brouillon', date_emission: now.split('T')[0], date_echeance: ech,
       amount_ht: ht, tva_rate: tva, amount_tva: tvaAmt, amount_ttc: ttc,
-      description: `Facturation mensuelle — ${g.lines.length} session(s)`,
-      lines: g.lines.map(l => ({ session_id: l.session_id, description: l.description, hours: l.hours, amount_ht: parseFloat(l.amount_ht) || 0 })),
+      description: `Facturation mensuelle — ${lines.length} session(s)`,
+      lines: lines.map(l => ({ session_id: l.session_id, description: l.description, hours: l.hours, amount_ht: parseFloat(l.amount_ht) || 0 })),
       payment_date: null, nf525_hash: hash, reminder_count: 0, notes: '', created_at: now, updated_at: now,
     };
     db.get('invoices').push(invoice).write();
-    sessionIds.forEach(sid => db.get('sessions').find({ id: sid }).assign({ invoice_id: invoice.id, updated_at: now }).write());
+    sessionIds.forEach(sid => db.get('sessions').find({ id: sid, user_id: uid }).assign({ invoice_id: invoice.id, updated_at: now }).write());
     created.push(invoice);
   });
 
@@ -277,6 +329,7 @@ router.get('/qualiopi', (req, res) => {
 router.post('/qualiopi', (req, res) => {
   const { criterion, title, description, evidence_date, sub_criterion, session_id } = req.body;
   if (!criterion || !title) return res.status(400).json({ error: 'Critère et titre requis' });
+  if (!ownsRecord('sessions', session_id, req.user.id)) return res.status(400).json({ error: 'Session introuvable' });
   const e = { id: uuidv4(), user_id: req.user.id, criterion: parseInt(criterion), sub_criterion: sub_criterion||'', title, description: description||'', file_name: '', evidence_date: evidence_date || new Date().toISOString().split('T')[0], session_id: session_id||null, created_at: new Date().toISOString() };
   db.get('qualiopi').push(e).write();
   res.status(201).json({ message: 'Preuve ajoutée', evidence: e });
@@ -295,6 +348,7 @@ router.get('/learners', (req, res) => res.json({ learners: db.get('learners').fi
 router.post('/learners', (req, res) => {
   const { first_name, last_name, email, phone, client_id } = req.body;
   if (!first_name || !last_name) return res.status(400).json({ error: 'Prénom et nom requis' });
+  if (!ownsRecord('clients', client_id, req.user.id)) return res.status(400).json({ error: 'Client introuvable' });
   const l = { id: uuidv4(), user_id: req.user.id, client_id: client_id||null, first_name, last_name, email: email||'', phone: phone||'', status: 'actif', created_at: new Date().toISOString() };
   db.get('learners').push(l).write();
   res.status(201).json({ message: 'Apprenant créé', learner: l });

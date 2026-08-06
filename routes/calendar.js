@@ -279,6 +279,8 @@ router.post('/pending/:id/confirm', (req, res) => {
   if (pending.status !== 'pending') return res.status(400).json({ error: 'Événement déjà traité' });
   const { client_id, formation_id, learners_count, prestataire_name, prestataire_type } = req.body;
   if (!client_id) return res.status(400).json({ error: 'Client requis' });
+  if (!db.get('clients').find({ id: client_id, user_id: req.user.id }).value()) return res.status(400).json({ error: 'Client introuvable' });
+  if (formation_id && !db.get('formations').find({ id: formation_id, user_id: req.user.id }).value()) return res.status(400).json({ error: 'Formation introuvable' });
 
   const now = new Date().toISOString();
   const status = new Date(pending.end_datetime) < new Date() ? 'realisee' : 'planifiee';
