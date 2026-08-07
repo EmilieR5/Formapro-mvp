@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>FormaPro — CGU &amp; Politique de confidentialité</title>
+<title>FormaPro — Mentions légales, CGU &amp; Politique de confidentialité</title>
 <style>
   body{font-family:'Segoe UI',Arial,sans-serif;max-width:780px;margin:0 auto;padding:32px 20px 80px;color:#1E2D3D;line-height:1.6}
   h1{font-size:22px}
@@ -20,8 +20,47 @@
 <body>
 
 <div class="notice">
-  ⚠️ <b>Document de base généré à partir de l'analyse réelle du fonctionnement de l'application</b> — il reflète fidèlement les données traitées et les sous-traitants utilisés au moment de sa rédaction, mais doit être relu par un professionnel du droit (et complété avec la raison sociale exacte, l'adresse, et un contact DPO réel) avant d'être considéré comme juridiquement définitif.
+  ⚠️ <b>Document de base généré à partir de l'analyse réelle du fonctionnement de l'application</b> — il reflète fidèlement les données traitées, l'hébergement et les sous-traitants utilisés au moment de sa rédaction, mais doit être relu par un professionnel du droit (et complété avec la raison sociale exacte, le SIRET, l'adresse, et un contact DPO réel) avant d'être considéré comme juridiquement définitif.
 </div>
+
+<h1 id="mentions-legales">Mentions légales</h1>
+<p class="muted">Conformément à l'article 6-III de la loi n°2004-575 du 21 juin 2004 pour la confiance dans l'économie numérique (LCEN).</p>
+
+<section>
+<h2>1. Éditeur du site</h2>
+<table>
+<tr><td>Raison sociale</td><td class="muted">[à compléter — ex. nom commercial ou société]</td></tr>
+<tr><td>Forme juridique</td><td class="muted">[à compléter — entreprise individuelle / société]</td></tr>
+<tr><td>SIRET</td><td class="muted">[à compléter]</td></tr>
+<tr><td>Siège social</td><td class="muted">[adresse à compléter]</td></tr>
+<tr><td>Directeur de la publication</td><td class="muted">[nom à compléter]</td></tr>
+<tr><td>Contact</td><td class="muted">[email de contact à compléter]</td></tr>
+</table>
+</section>
+
+<section>
+<h2>2. Hébergement</h2>
+<table>
+<tr><th>Prestataire</th><th>Détail</th></tr>
+<tr><td>Hébergeur applicatif</td><td>Clever Cloud SAS — société de droit français, siège social à Nantes (France). <span class="muted">Adresse et SIREN exacts : voir clever-cloud.com/mentions-legales</span>. Application déployée en région Paris (par).</td></tr>
+<tr><td>Sauvegarde des données</td><td>Supabase Inc. — données de sauvegarde hébergées en Union européenne (région Paris, eu-west-3), accès restreint côté serveur uniquement (clé service_role, jamais exposée côté client).</td></tr>
+</table>
+</section>
+
+<section>
+<h2>3. Propriété intellectuelle</h2>
+<p>L'ensemble des éléments techniques et graphiques de FormaPro (à l'exception des données que vous y saisissez) est protégé par le droit d'auteur. Toute reproduction non autorisée est interdite.</p>
+</section>
+
+<section>
+<h2>4. Limitation de responsabilité</h2>
+<p>FormaPro est fourni en phase bêta, "en l'état" (voir CGU §4). L'éditeur ne saurait être tenu responsable des dommages indirects résultant de l'utilisation du service.</p>
+</section>
+
+<section>
+<h2>5. Autorité de contrôle</h2>
+<p>Pour toute réclamation relative au traitement de vos données personnelles, vous pouvez saisir la Commission Nationale de l'Informatique et des Libertés (CNIL) — <a href="https://www.cnil.fr" target="_blank" rel="noopener">cnil.fr</a>.</p>
+</section>
 
 <h1 id="cgu">Conditions Générales d'Utilisation</h1>
 <p class="muted">Dernière mise à jour : à compléter par l'éditeur avant mise en production.</p>
@@ -68,8 +107,8 @@
 <h2>3. Destinataires et sous-traitants</h2>
 <table>
 <tr><th>Prestataire</th><th>Rôle</th><th>Localisation</th></tr>
-<tr><td>Render</td><td>Hébergement de l'application</td><td>Union européenne (Frankfurt)</td></tr>
-<tr><td>Supabase</td><td>Sauvegarde chiffrée en transit des données, accès restreint côté serveur uniquement</td><td>Union européenne (Paris)</td></tr>
+<tr><td>Clever Cloud</td><td>Hébergement de l'application (société française)</td><td>Union européenne (Paris, France)</td></tr>
+<tr><td>Supabase</td><td>Sauvegarde chiffrée en transit des données, accès restreint côté serveur uniquement (clé service_role)</td><td>Union européenne (Paris)</td></tr>
 <tr><td>Google / Microsoft</td><td>Uniquement si vous connectez votre agenda — lecture des événements de calendrier</td><td>Selon la configuration de votre propre compte Google/Microsoft</td></tr>
 </table>
 <p>Aucune donnée n'est vendue ni utilisée à des fins publicitaires.</p>
@@ -87,7 +126,7 @@
 
 <section>
 <h2>6. Sécurité</h2>
-<p>Mots de passe hachés (bcrypt), connexions chiffrées (HTTPS/TLS), jetons de session en cookies HttpOnly, journalisation des accès. Vous pouvez signaler tout incident de sécurité à <span class="muted">[email de contact à compléter]</span>.</p>
+<p>Mots de passe hachés (bcrypt), connexions chiffrées (HTTPS/TLS), jetons de session en cookies HttpOnly, chiffrement au repos (AES-256-GCM) des données les plus sensibles (coordonnées bancaires, jetons de connexion aux agendas), cloisonnement strict des données entre comptes formateurs, journalisation des accès. Vous pouvez signaler tout incident de sécurité à <span class="muted">[email de contact à compléter]</span>.</p>
 </section>
 
 <section>
