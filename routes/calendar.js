@@ -279,7 +279,7 @@ router.post('/pending/:id/confirm', (req, res) => {
   const pending = db.get('calendar_pending_events').find({ id: req.params.id, user_id: req.user.id }).value();
   if (!pending) return res.status(404).json({ error: 'Événement introuvable' });
   if (pending.status !== 'pending') return res.status(400).json({ error: 'Événement déjà traité' });
-  const { client_id, formation_id, learners_count, prestataire_name, prestataire_type } = req.body;
+  const { client_id, formation_id, learners_count } = req.body;
   if (!client_id) return res.status(400).json({ error: 'Client requis' });
   if (!db.get('clients').find({ id: client_id, user_id: req.user.id }).value()) return res.status(400).json({ error: 'Client introuvable' });
   if (formation_id && !db.get('formations').find({ id: formation_id, user_id: req.user.id }).value()) return res.status(400).json({ error: 'Formation introuvable' });
@@ -292,7 +292,6 @@ router.post('/pending/:id/confirm', (req, res) => {
     type: 'presentiel', location: pending.location || '', status,
     learners_count: parseInt(learners_count) || 0, notes: pending.description || '',
     invoice_id: null, source: 'calendar', calendar_event_id: pending.id,
-    prestataire_name: prestataire_name || null, prestataire_type: prestataire_type || 'interne',
     created_at: now, updated_at: now,
   };
   db.get('sessions').push(session).write();

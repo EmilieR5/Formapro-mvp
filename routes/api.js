@@ -145,11 +145,11 @@ router.get('/sessions', (req, res) => {
 });
 
 router.post('/sessions', (req, res) => {
-  const { formation_id, client_id, title, start_datetime, end_datetime, type, location, learners_count, notes, prestataire_name, prestataire_type } = req.body;
+  const { formation_id, client_id, title, start_datetime, end_datetime, type, location, learners_count, notes } = req.body;
   if (!title || !start_datetime || !end_datetime) return res.status(400).json({ error: 'Titre, début et fin requis' });
   if (!ownsRecord('clients', client_id, req.user.id)) return res.status(400).json({ error: 'Client introuvable' });
   if (!ownsRecord('formations', formation_id, req.user.id)) return res.status(400).json({ error: 'Formation introuvable' });
-  const s = { id: uuidv4(), user_id: req.user.id, formation_id: formation_id||null, client_id: client_id||null, title, start_datetime, end_datetime, type: type||'presentiel', location: location||'', status: 'planifiee', learners_count: parseInt(learners_count)||0, notes: notes||'', invoice_id: null, source: 'manual', calendar_event_id: null, prestataire_name: prestataire_name||null, prestataire_type: prestataire_type||'interne', created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+  const s = { id: uuidv4(), user_id: req.user.id, formation_id: formation_id||null, client_id: client_id||null, title, start_datetime, end_datetime, type: type||'presentiel', location: location||'', status: 'planifiee', learners_count: parseInt(learners_count)||0, notes: notes||'', invoice_id: null, source: 'manual', calendar_event_id: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
   db.get('sessions').push(s).write();
   res.status(201).json({ message: 'Session créée', session: s });
 });
@@ -157,7 +157,7 @@ router.post('/sessions', (req, res) => {
 router.put('/sessions/:id', (req, res) => {
   const s = db.get('sessions').find({ id: req.params.id, user_id: req.user.id }).value();
   if (!s) return res.status(404).json({ error: 'Session introuvable' });
-  const { formation_id, client_id, title, start_datetime, end_datetime, type, location, status, learners_count, notes, prestataire_name, prestataire_type } = req.body;
+  const { formation_id, client_id, title, start_datetime, end_datetime, type, location, status, learners_count, notes } = req.body;
   if (client_id !== undefined && !ownsRecord('clients', client_id, req.user.id)) return res.status(400).json({ error: 'Client introuvable' });
   if (formation_id !== undefined && !ownsRecord('formations', formation_id, req.user.id)) return res.status(400).json({ error: 'Formation introuvable' });
   const updates = { updated_at: new Date().toISOString() };
@@ -171,8 +171,6 @@ router.put('/sessions/:id', (req, res) => {
   if (status !== undefined) updates.status = status;
   if (learners_count !== undefined) updates.learners_count = parseInt(learners_count) || 0;
   if (notes !== undefined) updates.notes = notes;
-  if (prestataire_name !== undefined) updates.prestataire_name = prestataire_name;
-  if (prestataire_type !== undefined) updates.prestataire_type = prestataire_type;
   db.get('sessions').find({ id: req.params.id, user_id: req.user.id }).assign(updates).write();
   res.json({ message: 'Session mise à jour', session: db.get('sessions').find({ id: req.params.id }).value() });
 });

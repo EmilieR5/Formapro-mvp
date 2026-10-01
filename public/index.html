@@ -949,10 +949,8 @@ async function loadCalendarPending() {
           <select class="form-select" id="pend-client-${e.id}">${clientOpts}</select>
           <select class="form-select" id="pend-form-${e.id}">${formOpts}</select>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
           <input class="form-input" type="number" min="0" placeholder="Nb participants" id="pend-learners-${e.id}">
-          <input class="form-input" placeholder="Prestataire (optionnel)" id="pend-prest-${e.id}">
-          <select class="form-select" id="pend-presttype-${e.id}"><option value="interne">Interne</option><option value="sous_traitant">Sous-traitant</option></select>
         </div>
         <div class="flex-gap">
           <button class="btn btn-primary btn-sm" onclick="confirmPendingEvent('${e.id}')">✓ Confirmer</button>
@@ -969,9 +967,7 @@ async function confirmPendingEvent(id) {
     await api('POST',`/api/calendar/pending/${id}/confirm`,{
       client_id,
       formation_id:document.getElementById(`pend-form-${id}`).value||null,
-      learners_count:parseInt(document.getElementById(`pend-learners-${id}`).value)||0,
-      prestataire_name:document.getElementById(`pend-prest-${id}`).value||null,
-      prestataire_type:document.getElementById(`pend-presttype-${id}`).value
+      learners_count:parseInt(document.getElementById(`pend-learners-${id}`).value)||0
     });
     toast('Session créée à partir du calendrier ✅','success');
     loadCalendarPending(); loadSessions();
