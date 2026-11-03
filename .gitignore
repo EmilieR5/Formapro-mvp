@@ -37,3 +37,6 @@ coverage/
 
 # Claude Code (réglages personnels, ne pas committer)
 .claude/settings.local.json
+
+# Lien local vers l'application Clever Cloud (CLI)
+.clever.json
