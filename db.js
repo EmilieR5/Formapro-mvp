@@ -1,6 +1,6 @@
 const low = require('lowdb');
 const FileSync = require('lowdb/adapters/FileSync');
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID: uuidv4 } = require('crypto');
 const bcrypt = require('bcryptjs');
 const path = require('path');
 const fs = require('fs');
@@ -148,6 +148,16 @@ function seedDemo() {
   console.log('✅ Demo data seeded — sophie.martin@formapro-beta.fr / FormaPro2026!');
 }
 
-try { seedDemo(); } catch(e) { console.warn('Seed warning:', e.message); }
+// Le compte de démo (mot de passe public) ne doit jamais exister en production :
+// hors production il est créé, en production il est désactivé s'il existe déjà.
+if (process.env.NODE_ENV === 'production') {
+  const demo = db.get('users').find({ email: 'sophie.martin@formapro-beta.fr' });
+  if (demo.value() && demo.value().is_active) {
+    demo.assign({ is_active: false, updated_at: new Date().toISOString() }).write();
+    console.log('🔒 Compte de démo désactivé en production');
+  }
+} else {
+  try { seedDemo(); } catch(e) { console.warn('Seed warning:', e.message); }
+}
 
 module.exports = { db, nextInvoiceNumber };

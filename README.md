@@ -5,64 +5,34 @@ Facturation Factur-X · Qualiopi · BPF · IA · RGPD
 
 ---
 
-## 🚀 Déploiement Railway (recommandé — 5 minutes)
+## 🚀 Déploiement Clever Cloud (hébergeur retenu)
 
-### 1. Prérequis
-- Compte [Railway](https://railway.app) (gratuit)
-- Compte [GitHub](https://github.com)
+L'application de production s'appelle `formapro-prod` (lien local dans `.clever.json`, non commité).
 
-### 2. Pousser sur GitHub
-
-```bash
-cd formapro-mvp
-git init
-git add .
-git commit -m "FormaPro MVP v1.0-beta"
-git remote add origin https://github.com/TON_COMPTE/formapro-mvp.git
-git push -u origin main
-```
-
-### 3. Déployer sur Railway
-
-1. Aller sur [railway.app](https://railway.app) → **New Project**
-2. Choisir **Deploy from GitHub repo** → sélectionner `formapro-mvp`
-3. Railway détecte automatiquement Node.js via `nixpacks.toml`
-4. Aller dans **Variables** → ajouter :
+### 1. Variables d'environnement (console Clever Cloud → l'application → Environment variables)
 
 ```
 NODE_ENV=production
-JWT_SECRET=<générez avec: openssl rand -base64 64>
+JWT_SECRET=<générez avec: node scripts/generate-secrets.js>
 JWT_REFRESH_SECRET=<différent du précédent>
-BASE_URL=https://votre-app.up.railway.app
+BASE_URL=https://<votre-app>.cleverapps.io
 ```
 
-5. Railway déploie automatiquement → URL générée en 2 minutes
+Optionnel, sauvegarde Supabase (`lib/backup.js`) : `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY`.
 
-### 4. Vérifier le déploiement
+### 2. Déployer
+
+Clever Cloud détecte Node.js et lance `npm start`. Déploiement par Git :
 
 ```bash
-curl https://votre-app.up.railway.app/health
+git push clever main:master
 ```
 
----
+### 3. Vérifier le déploiement
 
-## 🟣 Déploiement alternatif Render (recommandé si Railway n'est pas accessible)
-
-Ce repo contient un `render.yaml` (Blueprint) prêt à l'emploi : `JWT_SECRET`/`JWT_REFRESH_SECRET` sont générés automatiquement, et une sauvegarde/restauration Supabase (`lib/backup.js`) compense l'absence de disque persistant sur le plan gratuit.
-
-1. Cliquer : [Déployer sur Render](https://render.com/deploy?repo=https://github.com/EmilieR5/Formapro-mvp)
-2. Autoriser Render à accéder au dépôt GitHub si demandé, puis **Apply**
-3. Attendre la fin du build (2-3 min) — l'URL publique apparaît sur la page du service (`https://formapro-mvp-xxxx.onrender.com`)
-4. Vérifier `https://votre-url.onrender.com/health` → doit répondre `{"status":"ok",...}`
-
-Le plan gratuit Render met le service en veille après 15 min d'inactivité ; la première requête après une veille prend quelques secondes (cold start), et les données sont automatiquement restaurées depuis Supabase à chaque redémarrage.
-
-Déploiement manuel (sans Blueprint) :
-1. [render.com](https://render.com) → **New Web Service**
-2. Connecter le repo GitHub
-3. Build command : `npm install`
-4. Start command : `node server.js`
-5. Mêmes variables d'environnement que Railway, plus `SUPABASE_URL`/`SUPABASE_ANON_KEY` (voir `render.yaml`) pour la persistance
+```bash
+curl https://<votre-app>.cleverapps.io/health
+```
 
 ---
 
@@ -189,7 +159,7 @@ POST   /api/invoices/monthly-generate        { groups: [{ client_id, lines: [{ s
 - **Auth** : JWT (jsonwebtoken) + bcryptjs
 - **Sécurité** : Helmet, CORS, express-rate-limit
 - **Email** : Nodemailer (logs console en dev, SMTP en prod)
-- **Déploiement** : Railway / Render / Heroku / VPS
+- **Déploiement** : Clever Cloud
 
 ---
 
