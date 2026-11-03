@@ -2,6 +2,17 @@ try { require('dotenv').config(); } catch (_) { /* dotenv not installed — env 
 const path = require('path');
 const fs = require('fs');
 
+// ===== SECRETS OBLIGATOIRES EN PRODUCTION =====
+// Les routes ont une clé de secours pour le développement : en production, on
+// refuse de démarrer plutôt que de signer les sessions avec cette clé publique.
+if (process.env.NODE_ENV === 'production') {
+  const missing = ['JWT_SECRET', 'JWT_REFRESH_SECRET'].filter(k => !process.env[k]);
+  if (missing.length) {
+    console.error(`❌ Variables manquantes en production : ${missing.join(', ')}. Démarrage annulé.`);
+    process.exit(1);
+  }
+}
+
 // ===== ENSURE DIRECTORIES =====
 ['data', 'uploads'].forEach(dir => {
   const p = path.join(__dirname, dir);
