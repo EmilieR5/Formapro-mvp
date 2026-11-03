@@ -34,3 +34,6 @@ dist/
 
 # Tests
 coverage/
+
+# Claude Code (réglages personnels, ne pas committer)
+.claude/settings.local.json
