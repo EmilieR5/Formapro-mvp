@@ -35,6 +35,20 @@ function ownsRecord(collection, id, uid) {
   return !!db.get(collection).find({ id, user_id: uid }).value();
 }
 
+// Taux de TVA : accepte 0 (formation exonérée). L'ancien `parseFloat(x) || 20`
+// transformait 0 en 20 %.
+function parseRate(value, fallback) {
+  const n = parseFloat(value);
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : fallback;
+}
+
+// Taux appliqué aux factures générées automatiquement : 0 % si le formateur
+// est exonéré (ou en franchise) dans son profil, sinon le taux de la formation.
+function invoiceRate(user, formationRate) {
+  if (user.tva_exempt) return 0;
+  return parseRate(formationRate, 20);
+}
+
 // ===== DASHBOARD =====
 router.get('/dashboard', (req, res) => {
   const uid = req.user.id;
@@ -112,7 +126,7 @@ router.get('/formations', (req, res) => res.json({ formations: db.get('formation
 router.post('/formations', (req, res) => {
   const { title, description, duration_hours, price_ht, tva_rate, type, category } = req.body;
   if (!title) return res.status(400).json({ error: 'Titre requis' });
-  const f = { id: uuidv4(), user_id: req.user.id, title, description: description||'', duration_hours: parseFloat(duration_hours)||0, price_ht: parseFloat(price_ht)||0, tva_rate: parseFloat(tva_rate)||20, type: type||'presentiel', category: category||'', is_active: true, created_at: new Date().toISOString() };
+  const f = { id: uuidv4(), user_id: req.user.id, title, description: description||'', duration_hours: parseFloat(duration_hours)||0, price_ht: parseFloat(price_ht)||0, tva_rate: parseRate(tva_rate, req.user.tva_exempt ? 0 : 20), type: type||'presentiel', category: category||'', is_active: true, created_at: new Date().toISOString() };
   db.get('formations').push(f).write();
   res.status(201).json({ message: 'Formation créée', formation: f });
 });
@@ -126,7 +140,7 @@ router.put('/formations/:id', (req, res) => {
   if (description !== undefined) updates.description = description;
   if (duration_hours !== undefined) updates.duration_hours = parseFloat(duration_hours) || 0;
   if (price_ht !== undefined) updates.price_ht = parseFloat(price_ht) || 0;
-  if (tva_rate !== undefined) updates.tva_rate = parseFloat(tva_rate) || 20;
+  if (tva_rate !== undefined) updates.tva_rate = parseRate(tva_rate, f.tva_rate);
   if (type !== undefined) updates.type = type;
   if (category !== undefined) updates.category = category;
   db.get('formations').find({ id: req.params.id, user_id: req.user.id }).assign(updates).write();
@@ -198,7 +212,7 @@ router.post('/invoices', (req, res) => {
   if (!ownsRecord('clients', client_id, req.user.id)) return res.status(400).json({ error: 'Client introuvable' });
   if (!ownsRecord('sessions', session_id, req.user.id)) return res.status(400).json({ error: 'Session introuvable' });
   const ht = parseFloat(amount_ht);
-  const tva = parseFloat(tva_rate) || 20;
+  const tva = parseRate(tva_rate, req.user.tva_exempt ? 0 : 20);
   const tvaAmt = ht * tva / 100;
   const ttc = ht + tvaAmt;
   const num = nextInvoiceNumber(req.user.id);
@@ -234,7 +248,7 @@ router.post('/invoices/from-session/:sessionId', (req, res) => {
   if (session.invoice_id) return res.status(400).json({ error: 'Cette session a déjà une facture' });
   const formation = session.formation_id ? db.get('formations').find({ id: session.formation_id, user_id: uid }).value() : null;
   const ht = formation ? formation.price_ht : 0;
-  const tva = formation ? formation.tva_rate : 20;
+  const tva = invoiceRate(req.user, formation ? formation.tva_rate : undefined);
   const tvaAmt = ht * tva / 100;
   const ttc = ht + tvaAmt;
   const num = nextInvoiceNumber(uid);
@@ -293,7 +307,10 @@ router.post('/invoices/monthly-generate', (req, res) => {
     const lines = g.lines.filter(l => !l.session_id || ownedSessionIds.has(l.session_id));
     if (!lines.length) return;
     const ht = lines.reduce((s, l) => s + (parseFloat(l.amount_ht) || 0), 0);
-    const tva = 20;
+    // Taux de la formation de la première session (une facture = un seul taux).
+    const firstSession = sessionIdsRaw.length ? db.get('sessions').find({ id: sessionIdsRaw[0], user_id: uid }).value() : null;
+    const firstFormation = firstSession && firstSession.formation_id ? db.get('formations').find({ id: firstSession.formation_id, user_id: uid }).value() : null;
+    const tva = invoiceRate(req.user, firstFormation ? firstFormation.tva_rate : undefined);
     const tvaAmt = ht * tva / 100;
     const ttc = ht + tvaAmt;
     const num = nextInvoiceNumber(uid);
@@ -395,8 +412,11 @@ router.put('/settings', (req, res) => {
   const uid = req.user.id;
   const { first_name, last_name, phone, siret, tva_number, tva_exempt, address, city, postal_code, invoice_prefix, default_payment_terms, bank_iban, bank_bic, notif_invoice_reminder, notif_session_reminder, notif_email } = req.body;
   const now = new Date().toISOString();
-  if (first_name || last_name || phone || siret) {
-    db.get('users').find({ id: uid }).assign({ ...(first_name && { first_name }), ...(last_name && { last_name }), ...(phone !== undefined && { phone }), ...(siret !== undefined && { siret }), ...(tva_number !== undefined && { tva_number }), ...(tva_exempt !== undefined && { tva_exempt }), ...(address !== undefined && { address }), ...(city !== undefined && { city }), ...(postal_code !== undefined && { postal_code }), updated_at: now }).write();
+  // Avant : le régime de TVA n'était enregistré que si nom, téléphone ou SIRET
+  // étaient envoyés en même temps.
+  const exemptFlag = tva_exempt === undefined ? undefined : (tva_exempt === true || tva_exempt === 'true' || tva_exempt === '1');
+  if (first_name || last_name || phone || siret || exemptFlag !== undefined) {
+    db.get('users').find({ id: uid }).assign({ ...(first_name && { first_name }), ...(last_name && { last_name }), ...(phone !== undefined && { phone }), ...(siret !== undefined && { siret }), ...(tva_number !== undefined && { tva_number }), ...(exemptFlag !== undefined && { tva_exempt: exemptFlag }), ...(address !== undefined && { address }), ...(city !== undefined && { city }), ...(postal_code !== undefined && { postal_code }), updated_at: now }).write();
   }
   const encIban = bank_iban !== undefined ? cryptoLib.encrypt(bank_iban) : undefined;
   const encBic = bank_bic !== undefined ? cryptoLib.encrypt(bank_bic) : undefined;

@@ -506,6 +506,7 @@ body{font-family:'Nunito',sans-serif;background:var(--bg);color:var(--text);min-
             <div class="form-group"><label class="form-label">Téléphone</label><input class="form-input" id="set-phone" placeholder="06 XX XX XX XX"></div>
             <div class="form-group"><label class="form-label">SIRET</label><input class="form-input" id="set-siret" placeholder="14 chiffres"></div>
             <div class="form-group"><label class="form-label">N° TVA intracommunautaire</label><input class="form-input" id="set-tva" placeholder="FR XX XXX XXX XXX"></div>
+            <div class="form-group"><label class="form-label">Régime de TVA</label><select class="form-select" id="set-tva-exempt"><option value="1">Pas de TVA sur mes factures (formation exonérée ou franchise en base)</option><option value="0">Je facture la TVA</option></select></div>
             <div class="form-group"><label class="form-label">Adresse</label><input class="form-input" id="set-addr" placeholder="Adresse"></div>
             <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px" class="mb-12">
               <div class="form-group" style="margin-bottom:0"><label class="form-label">Ville</label><input class="form-input" id="set-city" placeholder="Ville"></div>
@@ -1123,6 +1124,7 @@ async function loadSettings() {
     document.getElementById('set-phone').value=u.phone||'';
     document.getElementById('set-siret').value=u.siret||'';
     document.getElementById('set-tva').value=u.tva_number||'';
+    document.getElementById('set-tva-exempt').value=u.tva_exempt===false?'0':'1';
     document.getElementById('set-addr').value=u.address||'';
     document.getElementById('set-city').value=u.city||'';
     document.getElementById('set-cp').value=u.postal_code||'';
@@ -1179,6 +1181,7 @@ async function saveSettings() {
       phone:document.getElementById('set-phone').value,
       siret:document.getElementById('set-siret').value,
       tva_number:document.getElementById('set-tva').value,
+      tva_exempt:document.getElementById('set-tva-exempt').value==='1',
       address:document.getElementById('set-addr').value,
       city:document.getElementById('set-city').value,
       postal_code:document.getElementById('set-cp').value,

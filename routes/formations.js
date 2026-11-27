@@ -18,6 +18,12 @@ function auth(req, res, next) {
 }
 router.use(auth);
 
+// Taux de TVA : accepte 0 (formation exonérée).
+function parseRate(value, fallback) {
+  const n = parseFloat(value);
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : fallback;
+}
+
 router.get('/', (req, res) => {
   res.json({ formations: db.get('formations').filter({ user_id: req.user.id, is_active: true }).value() });
 });
@@ -25,7 +31,7 @@ router.get('/', (req, res) => {
 router.post('/', (req, res) => {
   const { title, description, duration_hours, price_ht, tva_rate, type, category } = req.body;
   if (!title) return res.status(400).json({ error: 'Titre requis' });
-  const f = { id: uuidv4(), user_id: req.user.id, title, description: description||'', duration_hours: parseFloat(duration_hours)||0, price_ht: parseFloat(price_ht)||0, tva_rate: parseFloat(tva_rate)||20, type: type||'presentiel', category: category||'', is_active: true, created_at: new Date().toISOString() };
+  const f = { id: uuidv4(), user_id: req.user.id, title, description: description||'', duration_hours: parseFloat(duration_hours)||0, price_ht: parseFloat(price_ht)||0, tva_rate: parseRate(tva_rate, req.user.tva_exempt ? 0 : 20), type: type||'presentiel', category: category||'', is_active: true, created_at: new Date().toISOString() };
   db.get('formations').push(f).write();
   res.status(201).json({ message: 'Formation créée', formation: f });
 });
@@ -33,7 +39,9 @@ router.post('/', (req, res) => {
 router.put('/:id', (req, res) => {
   const f = db.get('formations').find({ id: req.params.id, user_id: req.user.id }).value();
   if (!f) return res.status(404).json({ error: 'Formation introuvable' });
-  db.get('formations').find({ id: req.params.id }).assign({ ...req.body, updated_at: new Date().toISOString() }).write();
+  const updates = { ...req.body, updated_at: new Date().toISOString() };
+  if (updates.tva_rate !== undefined) updates.tva_rate = parseRate(updates.tva_rate, f.tva_rate);
+  db.get('formations').find({ id: req.params.id }).assign(updates).write();
   res.json({ message: 'Formation mise à jour' });
 });
 
