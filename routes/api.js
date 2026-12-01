@@ -97,10 +97,15 @@ router.get('/clients', (req, res) => {
   res.json({ clients });
 });
 
+// Montant en euros arrondi au centime (évite 157.49999999).
+function money(n) { return Math.round((parseFloat(n) || 0) * 100) / 100; }
+// Taux horaire : nombre positif ou 0 (= pas de taux par défaut).
+function parseHourly(v) { const n = parseFloat(v); return Number.isFinite(n) && n > 0 ? money(n) : 0; }
+
 router.post('/clients', (req, res) => {
-  const { name, siret, email, phone, address, city, postal_code, type, opco, notes } = req.body;
+  const { name, siret, email, phone, address, city, postal_code, type, opco, notes, hourly_rate } = req.body;
   if (!name) return res.status(400).json({ error: 'Nom requis' });
-  const client = { id: uuidv4(), user_id: req.user.id, name, siret: siret||'', email: email||'', phone: phone||'', address: address||'', city: city||'', postal_code: postal_code||'', type: type||'entreprise', opco: opco||'', notes: notes||'', is_active: true, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+  const client = { id: uuidv4(), user_id: req.user.id, name, siret: siret||'', email: email||'', phone: phone||'', address: address||'', city: city||'', postal_code: postal_code||'', type: type||'entreprise', opco: opco||'', notes: notes||'', hourly_rate: parseHourly(hourly_rate), is_active: true, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
   db.get('clients').push(client).write();
   res.status(201).json({ message: 'Client créé', client });
 });
@@ -108,8 +113,20 @@ router.post('/clients', (req, res) => {
 router.put('/clients/:id', (req, res) => {
   const c = db.get('clients').find({ id: req.params.id, user_id: req.user.id }).value();
   if (!c) return res.status(404).json({ error: 'Client introuvable' });
-  const { name, siret, email, phone, address, city, postal_code, type, opco, notes } = req.body;
-  db.get('clients').find({ id: req.params.id }).assign({ name:name||c.name, siret:siret||c.siret, email:email||c.email, phone:phone||c.phone, address:address||c.address, city:city||c.city, postal_code:postal_code||c.postal_code, type:type||c.type, opco:opco||c.opco, notes:notes||c.notes, updated_at:new Date().toISOString() }).write();
+  // Chaque champ envoyé remplace l'ancien, même vide : on peut donc retirer
+  // une information (avant, un champ vidé gardait son ancienne valeur).
+  const updates = { updated_at: new Date().toISOString() };
+  ['siret', 'email', 'phone', 'address', 'city', 'postal_code', 'type', 'opco', 'notes'].forEach(k => {
+    if (req.body[k] !== undefined) updates[k] = String(req.body[k] ?? '').trim();
+  });
+  if (req.body.name !== undefined) {
+    const name = String(req.body.name).trim();
+    if (!name) return res.status(400).json({ error: 'Nom requis' });
+    updates.name = name;
+  }
+  if (req.body.hourly_rate !== undefined) updates.hourly_rate = parseHourly(req.body.hourly_rate);
+  if (updates.type === '') updates.type = 'entreprise';
+  db.get('clients').find({ id: req.params.id, user_id: req.user.id }).assign(updates).write();
   res.json({ message: 'Client mis à jour', client: db.get('clients').find({ id: req.params.id }).value() });
 });
 
@@ -207,36 +224,93 @@ router.get('/invoices', (req, res) => {
 });
 
 router.post('/invoices', (req, res) => {
-  const { client_id, session_id, description, amount_ht, tva_rate, date_echeance, notes } = req.body;
+  const { client_id, session_id, description, amount_ht, tva_rate, date_echeance, notes, hours, hourly_rate } = req.body;
   if (!client_id || !amount_ht) return res.status(400).json({ error: 'Client et montant HT requis' });
   if (!ownsRecord('clients', client_id, req.user.id)) return res.status(400).json({ error: 'Client introuvable' });
   if (!ownsRecord('sessions', session_id, req.user.id)) return res.status(400).json({ error: 'Session introuvable' });
-  const ht = parseFloat(amount_ht);
+  const ht = money(amount_ht);
+  if (ht <= 0) return res.status(400).json({ error: 'Montant HT invalide' });
   const tva = parseRate(tva_rate, req.user.tva_exempt ? 0 : 20);
-  const tvaAmt = ht * tva / 100;
-  const ttc = ht + tvaAmt;
+  const tvaAmt = money(ht * tva / 100);
+  const ttc = money(ht + tvaAmt);
+  const h = parseFloat(hours);
+  const line = { session_id: session_id || null, description: description || '', hours: Number.isFinite(h) && h > 0 ? h : null, hourly_rate: parseHourly(hourly_rate) || null, amount_ht: ht };
   const num = nextInvoiceNumber(req.user.id);
   const hash = crypto.createHash('sha256').update(num + req.user.id + ht).digest('hex').substring(0, 32);
   const now = new Date().toISOString();
   const ech = date_echeance || new Date(Date.now() + (db.get('settings').find({ user_id: req.user.id }).value()?.default_payment_terms || 30) * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const invoice = { id: uuidv4(), user_id: req.user.id, client_id, session_id: session_id||null, invoice_number: num, status: 'brouillon', date_emission: now.split('T')[0], date_echeance: ech, amount_ht: ht, tva_rate: tva, amount_tva: tvaAmt, amount_ttc: ttc, description: description||'', payment_date: null, nf525_hash: hash, reminder_count: 0, notes: notes||'', created_at: now, updated_at: now };
+  const invoice = { id: uuidv4(), user_id: req.user.id, client_id, session_id: session_id||null, invoice_number: num, status: 'brouillon', date_emission: now.split('T')[0], date_echeance: ech, amount_ht: ht, tva_rate: tva, amount_tva: tvaAmt, amount_ttc: ttc, description: description||'', lines: [line], payment_date: null, nf525_hash: hash, reminder_count: 0, notes: notes||'', created_at: now, updated_at: now };
   db.get('invoices').push(invoice).write();
   res.status(201).json({ message: 'Facture créée', invoice });
 });
 
+const CONTENT_FIELDS = ['client_id', 'description', 'lines', 'tva_rate'];
+
 router.put('/invoices/:id', (req, res) => {
-  const inv = db.get('invoices').find({ id: req.params.id, user_id: req.user.id }).value();
+  const uid = req.user.id;
+  const inv = db.get('invoices').find({ id: req.params.id, user_id: uid }).value();
   if (!inv) return res.status(404).json({ error: 'Facture introuvable' });
   if (['payee'].includes(inv.status) && req.body.status !== 'avoir') return res.status(400).json({ error: 'Facture payée — non modifiable' });
-  // Liste blanche stricte : le montant, le numéro et le hash NF525 ne sont
-  // jamais modifiables via cette route (intégrité de la numérotation légale).
   const { status, notes, date_echeance } = req.body;
   const updates = { updated_at: new Date().toISOString() };
+  if (status !== undefined && !['brouillon', 'envoyee', 'payee', 'retard', 'annulee', 'avoir'].includes(status)) return res.status(400).json({ error: 'Statut invalide' });
+  if (status === 'brouillon' && inv.status !== 'brouillon') return res.status(400).json({ error: 'Une facture émise ne peut pas redevenir un brouillon' });
+
+  // Contenu (client, lignes, montants, TVA) : modifiable uniquement tant que la
+  // facture est en brouillon, c'est-à-dire pas encore émise. Une fois envoyée,
+  // le montant, le numéro et le hash ne bougent plus (intégrité légale).
+  const touchesContent = CONTENT_FIELDS.some(k => req.body[k] !== undefined);
+  if (touchesContent) {
+    if (inv.status !== 'brouillon') return res.status(400).json({ error: 'Seul un brouillon peut être modifié' });
+    if (req.body.client_id !== undefined) {
+      if (!req.body.client_id || !ownsRecord('clients', req.body.client_id, uid)) return res.status(400).json({ error: 'Client introuvable' });
+      updates.client_id = req.body.client_id;
+    }
+    if (req.body.description !== undefined) updates.description = String(req.body.description || '');
+    const oldLines = Array.isArray(inv.lines) && inv.lines.length
+      ? inv.lines
+      : [{ session_id: inv.session_id || null, description: inv.description || '', hours: null, hourly_rate: null, amount_ht: inv.amount_ht }];
+    let lines = oldLines;
+    if (req.body.lines !== undefined) {
+      if (!Array.isArray(req.body.lines) || !req.body.lines.length) return res.status(400).json({ error: 'Au moins une ligne est requise' });
+      const oldSessionIds = new Set(oldLines.map(l => l.session_id).filter(Boolean));
+      lines = req.body.lines.map(l => {
+        const hours = parseFloat(l.hours);
+        const rate = parseFloat(l.hourly_rate);
+        return {
+          // On ne garde un lien de session que s'il existait déjà sur cette facture.
+          session_id: l.session_id && oldSessionIds.has(l.session_id) ? l.session_id : null,
+          description: String(l.description || '').trim(),
+          hours: Number.isFinite(hours) && hours > 0 ? hours : null,
+          hourly_rate: Number.isFinite(rate) && rate > 0 ? money(rate) : null,
+          amount_ht: money(l.amount_ht),
+        };
+      });
+      if (lines.some(l => l.amount_ht < 0)) return res.status(400).json({ error: 'Montant négatif interdit' });
+      // Sessions retirées de la facture : elles redeviennent facturables.
+      const keptIds = new Set(lines.map(l => l.session_id).filter(Boolean));
+      oldSessionIds.forEach(sid => {
+        if (!keptIds.has(sid)) db.get('sessions').find({ id: sid, user_id: uid }).assign({ invoice_id: null, updated_at: updates.updated_at }).write();
+      });
+      updates.lines = lines;
+      updates.session_ids = [...keptIds];
+      updates.session_id = updates.session_ids[0] || null;
+    }
+    const tva = req.body.tva_rate !== undefined ? parseRate(req.body.tva_rate, inv.tva_rate) : inv.tva_rate;
+    const ht = money(lines.reduce((s, l) => s + (parseFloat(l.amount_ht) || 0), 0));
+    if (ht <= 0) return res.status(400).json({ error: 'Le montant total doit être supérieur à 0' });
+    updates.tva_rate = tva;
+    updates.amount_ht = ht;
+    updates.amount_tva = money(ht * tva / 100);
+    updates.amount_ttc = money(ht + updates.amount_tva);
+    updates.nf525_hash = crypto.createHash('sha256').update(inv.invoice_number + uid + ht).digest('hex').substring(0, 32);
+  }
+
   if (status !== undefined) updates.status = status;
   if (notes !== undefined) updates.notes = notes;
   if (date_echeance !== undefined) updates.date_echeance = date_echeance;
   if (status === 'payee' && !inv.payment_date) updates.payment_date = new Date().toISOString().split('T')[0];
-  db.get('invoices').find({ id: req.params.id, user_id: req.user.id }).assign(updates).write();
+  db.get('invoices').find({ id: req.params.id, user_id: uid }).assign(updates).write();
   res.json({ message: 'Facture mise à jour', invoice: db.get('invoices').find({ id: req.params.id }).value() });
 });
 
@@ -249,14 +323,16 @@ router.post('/invoices/from-session/:sessionId', (req, res) => {
   const formation = session.formation_id ? db.get('formations').find({ id: session.formation_id, user_id: uid }).value() : null;
   const ht = formation ? formation.price_ht : 0;
   const tva = invoiceRate(req.user, formation ? formation.tva_rate : undefined);
-  const tvaAmt = ht * tva / 100;
-  const ttc = ht + tvaAmt;
+  const tvaAmt = money(ht * tva / 100);
+  const ttc = money(ht + tvaAmt);
   const num = nextInvoiceNumber(uid);
   const hash = crypto.createHash('sha256').update(num + uid + ht).digest('hex').substring(0, 32);
   const now = new Date().toISOString();
   const settings = db.get('settings').find({ user_id: uid }).value();
   const ech = new Date(Date.now() + (settings?.default_payment_terms || 30) * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const invoice = { id: uuidv4(), user_id: uid, client_id: session.client_id, session_id: session.id, invoice_number: num, status: 'envoyee', date_emission: now.split('T')[0], date_echeance: ech, amount_ht: ht, tva_rate: tva, amount_tva: tvaAmt, amount_ttc: ttc, description: `${session.title} — ${session.learners_count} participant(s)`, payment_date: null, nf525_hash: hash, reminder_count: 0, notes: '', created_at: now, updated_at: now };
+  const desc = `${session.title} — ${session.learners_count} participant(s)`;
+  // Créée en brouillon pour pouvoir la vérifier (et la corriger) avant envoi.
+  const invoice = { id: uuidv4(), user_id: uid, client_id: session.client_id, session_id: session.id, invoice_number: num, status: 'brouillon', date_emission: now.split('T')[0], date_echeance: ech, amount_ht: ht, tva_rate: tva, amount_tva: tvaAmt, amount_ttc: ttc, description: desc, lines: [{ session_id: session.id, description: desc, hours: null, hourly_rate: null, amount_ht: ht }], payment_date: null, nf525_hash: hash, reminder_count: 0, notes: '', created_at: now, updated_at: now };
   db.get('invoices').push(invoice).write();
   db.get('sessions').find({ id: session.id }).assign({ invoice_id: invoice.id, updated_at: now }).write();
   res.status(201).json({ message: 'Facture générée', invoice });
@@ -275,13 +351,16 @@ router.get('/invoices/monthly-proposal', (req, res) => {
     if (!s.client_id) return;
     if (!groups[s.client_id]) {
       const client = db.get('clients').find({ id: s.client_id, user_id: uid }).value();
-      groups[s.client_id] = { client_id: s.client_id, client_name: client ? client.name : '—', lines: [], subtotal_ht: 0 };
+      groups[s.client_id] = { client_id: s.client_id, client_name: client ? client.name : '—', hourly_rate: client ? (client.hourly_rate || 0) : 0, lines: [], subtotal_ht: 0 };
     }
+    const g = groups[s.client_id];
     const formation = s.formation_id ? db.get('formations').find({ id: s.formation_id, user_id: uid }).value() : null;
-    const hours = Math.round(((new Date(s.end_datetime) - new Date(s.start_datetime)) / 3600000) * 10) / 10;
-    const amount_ht = formation ? formation.price_ht : 0;
-    groups[s.client_id].lines.push({ session_id: s.id, description: s.title, start_datetime: s.start_datetime, hours, amount_ht });
-    groups[s.client_id].subtotal_ht += amount_ht;
+    const hours = Math.round(((new Date(s.end_datetime) - new Date(s.start_datetime)) / 3600000) * 100) / 100;
+    // Taux horaire du client s'il est renseigné (cas des écoles payées à l'heure),
+    // sinon prix forfaitaire de la formation.
+    const amount_ht = g.hourly_rate > 0 ? money(hours * g.hourly_rate) : (formation ? formation.price_ht : 0);
+    g.lines.push({ session_id: s.id, description: s.title, start_datetime: s.start_datetime, hours, hourly_rate: g.hourly_rate || null, amount_ht });
+    g.subtotal_ht = money(g.subtotal_ht + amount_ht);
   });
 
   res.json({ month, groups: Object.values(groups) });
@@ -306,13 +385,13 @@ router.post('/invoices/monthly-generate', (req, res) => {
     const ownedSessionIds = new Set(sessionIdsRaw.filter(sid => ownsRecord('sessions', sid, uid)));
     const lines = g.lines.filter(l => !l.session_id || ownedSessionIds.has(l.session_id));
     if (!lines.length) return;
-    const ht = lines.reduce((s, l) => s + (parseFloat(l.amount_ht) || 0), 0);
+    const ht = money(lines.reduce((s, l) => s + (parseFloat(l.amount_ht) || 0), 0));
     // Taux de la formation de la première session (une facture = un seul taux).
     const firstSession = sessionIdsRaw.length ? db.get('sessions').find({ id: sessionIdsRaw[0], user_id: uid }).value() : null;
     const firstFormation = firstSession && firstSession.formation_id ? db.get('formations').find({ id: firstSession.formation_id, user_id: uid }).value() : null;
     const tva = invoiceRate(req.user, firstFormation ? firstFormation.tva_rate : undefined);
-    const tvaAmt = ht * tva / 100;
-    const ttc = ht + tvaAmt;
+    const tvaAmt = money(ht * tva / 100);
+    const ttc = money(ht + tvaAmt);
     const num = nextInvoiceNumber(uid);
     const hash = crypto.createHash('sha256').update(num + uid + ht).digest('hex').substring(0, 32);
     const now = new Date().toISOString();
@@ -323,7 +402,7 @@ router.post('/invoices/monthly-generate', (req, res) => {
       invoice_number: num, status: 'brouillon', date_emission: now.split('T')[0], date_echeance: ech,
       amount_ht: ht, tva_rate: tva, amount_tva: tvaAmt, amount_ttc: ttc,
       description: `Facturation mensuelle — ${lines.length} session(s)`,
-      lines: lines.map(l => ({ session_id: l.session_id, description: l.description, hours: l.hours, amount_ht: parseFloat(l.amount_ht) || 0 })),
+      lines: lines.map(l => ({ session_id: l.session_id, description: l.description, hours: parseFloat(l.hours) || null, hourly_rate: parseHourly(l.hourly_rate) || null, amount_ht: money(l.amount_ht) })),
       payment_date: null, nf525_hash: hash, reminder_count: 0, notes: '', created_at: now, updated_at: now,
     };
     db.get('invoices').push(invoice).write();
